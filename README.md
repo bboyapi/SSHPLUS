@@ -28,6 +28,8 @@ Después, el comando principal es `menu`.
   compilados del código en `checkuser-src/` (CheckUser-Go 0.1.12, MIT) con validación del nombre
   de usuario para que no se puedan inyectar argumentos por la URL.
 - **USUARIO Normal (opción 1)**: ahora pide la contraseña; con Enter se genera una automática.
+- **Versión 56**: VIGIA anti-abuso en el Menú 2 (opción 33): conexiones y escaneos por usuario,
+  checkers de correo, bloqueo de usuarios/puertos, límite de tráfico diario y monitor automático.
 - **Versión 55**: backup seguro (`Modulos/sshbackup`). BACKUP USER, el backup a Telegram y el
   bot guardan y restauran solo los usuarios de clientes (nombre, contraseña, vencimiento, límite,
   contraseñas guardadas, tokens). Nunca tocan root ni los usuarios del sistema, así que se puede
