@@ -376,7 +376,7 @@ echo
 echo -e "  \033[1;31m[\033[1;36m01\033[1;31m] \033[1;33m• \033[1;37mUSUARIO NORMAL       \033[1;31m[\033[1;36m13\033[1;31m] \033[1;33m• \033[1;37mMENU TOKEN\033[0m"
 echo -e "  \033[1;31m[\033[1;36m02\033[1;31m] \033[1;33m• \033[1;37mUSUARIO HWID         \033[1;31m[\033[1;36m14\033[1;31m] \033[1;33m• \033[1;37mPUERTOS ACTIVOS\033[0m"
 echo -e "  \033[1;31m[\033[1;36m03\033[1;31m] \033[1;33m• \033[1;37mREMOVER USUARIO      \033[1;31m[\033[1;36m15\033[1;31m] \033[1;33m• \033[1;37mBACKUP USER\033[0m"
-echo -e "  \033[1;31m[\033[1;36m04\033[1;31m] \033[1;33m• \033[1;37mMONITOR ONLINE       \033[1;31m[\033[1;36m16\033[1;31m] \033[1;33m• \033[1;37mMONITOR USER\033[0m"
+echo -e "  \033[1;31m[\033[1;36m04\033[1;31m] \033[1;33m• \033[1;37mMONITOR ONLINE       \033[1;31m[\033[1;36m16\033[1;31m] \033[1;33m• \033[1;37mPRUEBA POR HORAS\033[0m"
 echo -e "  \033[1;31m[\033[1;36m05\033[1;31m] \033[1;33m• \033[1;37mEDITAR FECHA         \033[1;31m[\033[1;36m17\033[1;31m] \033[1;33m• \033[1;37mLIMITER $stsl\033[0m"
 echo -e "  \033[1;31m[\033[1;36m06\033[1;31m] \033[1;33m• \033[1;37mEDITAR LIMITE        \033[1;31m[\033[1;36m18\033[1;31m] \033[1;33m• \033[1;37mBAD VPN $stsu\033[0m"
 echo -e "  \033[1;31m[\033[1;36m07\033[1;31m] \033[1;33m• \033[1;37mEDITAR CONTRASEÑA    \033[1;31m[\033[1;36m19\033[1;31m] \033[1;33m• \033[1;37mSUSPENDER USUARIO\033[0m"
@@ -384,8 +384,7 @@ echo -e "  \033[1;31m[\033[1;36m08\033[1;31m] \033[1;33m• \033[1;37mBORRAR EXP
 echo -e "  \033[1;31m[\033[1;36m09\033[1;31m] \033[1;33m• \033[1;37mINFO DE USUARIOS     \033[1;31m[\033[1;36m21\033[1;31m] \033[1;33m• \033[1;37mMENU 2 \033[1;32m>>>\033[0m"
 echo -e "  \033[1;31m[\033[1;36m10\033[1;31m] \033[1;33m• \033[1;37mMENU INSTALADOR      \033[1;31m[\033[1;36m22\033[1;31m] \033[1;33m• \033[1;37mCREAR EN LOTE\033[0m"
 echo -e "  \033[1;31m[\033[1;36m11\033[1;31m] \033[1;33m• \033[1;37mSPEEDTEST            \033[1;31m[\033[1;36m23\033[1;31m] \033[1;33m• \033[1;37mCHECKUSER $stscu\033[0m"
-echo -e "  \033[1;31m[\033[1;36m12\033[1;31m] \033[1;33m• \033[1;37mBANNER SSH           \033[1;31m[\033[1;36m24\033[1;31m] \033[1;33m• \033[1;37mPRUEBA POR HORAS\033[0m"
-echo -e "  \033[1;31m[\033[1;36m00\033[1;31m] \033[1;33m• \033[1;37m\033[1;31mSALIR               \033[0m"
+echo -e "  \033[1;31m[\033[1;36m12\033[1;31m] \033[1;33m• \033[1;37mBANNER SSH           \033[1;31m[\033[1;36m00\033[1;31m] \033[1;33m• \033[1;37m\033[1;31mSALIR\033[0m"
 echo ""
 echo -e "\e[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\e[0m"
 echo ""
@@ -469,7 +468,9 @@ case "$x" in
    echo -ne "\n${rojo}ENTER ${amarillo}PARA VOLVER al ${verde}MENU!\e[0m"; read
    ;;
    16)
-   bash monitor
+   clear
+   pruebahoras
+   echo -ne "\n${rojo}ENTER ${amarillo}para VOLVER al ${verde}MENU!\e[0m"; read
    ;;
    17)
    limit_ssh
@@ -500,11 +501,6 @@ case "$x" in
    23)
    clear
    checkuser-menu
-   ;;
-   24)
-   clear
-   pruebahoras
-   echo -ne "\n${rojo}ENTER ${amarillo}para VOLVER al ${verde}MENU!\e[0m"; read
    ;;
    0 | 00)
    echo -e "${rojo}C H A U U U U 🖐🏻🤚🏻✌🏻✌🏻👍🏻👍🏻...\e[0m"

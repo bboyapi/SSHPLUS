@@ -7,9 +7,7 @@ CONF=/etc/SSHPlus/backuptg.conf
 op() { echo -e "${R}[${C}$1${R}] ${Y}• ${W}$2${F}"; }
 
 crear_backup() {
-	local f=/root/backup.vps
-	tar cf "$f" /root/usuarios.db /etc/shadow /etc/passwd /etc/group /etc/gshadow /etc/SSHPlus/senha $( [[ -d /etc/token ]] && echo /etc/token ) >/dev/null 2>&1
-	echo "$f"
+	/bin/sshbackup --crear /root/backup.vps
 }
 
 enviar() {

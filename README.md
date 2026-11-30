@@ -28,6 +28,11 @@ Después, el comando principal es `menu`.
   compilados del código en `checkuser-src/` (CheckUser-Go 0.1.12, MIT) con validación del nombre
   de usuario para que no se puedan inyectar argumentos por la URL.
 - **USUARIO Normal (opción 1)**: ahora pide la contraseña; con Enter se genera una automática.
+- **Versión 55**: backup seguro (`Modulos/sshbackup`). BACKUP USER, el backup a Telegram y el
+  bot guardan y restauran solo los usuarios de clientes (nombre, contraseña, vencimiento, límite,
+  contraseñas guardadas, tokens). Nunca tocan root ni los usuarios del sistema, así que se puede
+  restaurar en otro VPS. Los backups viejos también se pueden restaurar (solo se importan los clientes).
+  Se quitó MONITOR USER (no funcionaba); la opción 16 ahora es PRUEBA POR HORAS.
 - **Versión 54**:
   - Suspender/reactivar usuario (19), crear usuarios en lote (22), prueba por horas que se borra sola (24).
   - Aviso en el menú de usuarios que vencen en los próximos 3 días.

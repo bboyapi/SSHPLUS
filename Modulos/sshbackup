@@ -1,0 +1,105 @@
+#!/bin/bash
+# Backup / restauracion SEGURA de usuarios SSHPlus (bboyapi)
+#
+#  sshbackup --crear [archivo]       crea el backup (por defecto /root/backup.vps)
+#  sshbackup --restaurar [archivo]   restaura usuarios desde el backup
+#
+# Solo guarda y restaura los usuarios de clientes (UID >= 1000 y sin shell,
+# como los crea SSHPlus): nombre,
+# contraseña, vencimiento y limite. NUNCA toca root, la contraseña de root
+# ni los usuarios del sistema, asi que se puede restaurar en otro VPS.
+# Tambien acepta los backups viejos (los que copiaban /etc/shadow entero):
+# de esos solo importa los usuarios de clientes.
+
+DEF=/root/backup.vps
+DB=/root/usuarios.db
+SENHA=/etc/SSHPlus/senha
+
+crear() {
+	local out=${1:-$DEF} tmp
+	tmp=$(mktemp -d)
+	mkdir -p "$tmp/sshplus-backup"
+	# usuario:hash:vencimiento(dias desde 1970):limite
+	local dbf=$DB; [[ -f $dbf ]] || dbf=/dev/null
+	awk -F: 'FNR == 1 { f++ }
+		f == 1 { if ($3 >= 1000 && $1 != "nobody" && $7 ~ /(false|nologin)$/) u[$1] = 1; next }
+		f == 2 { if ($1 in u) { h[$1] = $2; e[$1] = $8 }; next }
+		{ split($0, a, " "); if (a[1] in u) l[a[1]] = a[2] }
+		END { for (x in u) printf "%s:%s:%s:%s\n", x, h[x], e[x], (x in l ? l[x] : 1) }' \
+		/etc/passwd /etc/shadow "$dbf" >"$tmp/sshplus-backup/usuarios.txt" 2>/dev/null
+	[[ -d $SENHA ]] && cp -r "$SENHA" "$tmp/sshplus-backup/senha"
+	[[ -d /etc/token ]] && cp -r /etc/token "$tmp/sshplus-backup/token"
+	[[ -d /etc/bot ]] && cp -r /etc/bot "$tmp/sshplus-backup/bot"
+	[[ -d /root/BOT ]] && cp -r /root/BOT "$tmp/sshplus-backup/BOT"
+	[[ -d /etc/SSHPlus/v2ray ]] && cp -r /etc/SSHPlus/v2ray "$tmp/sshplus-backup/v2ray"
+	echo "sshplus-backup v2 $(date '+%d/%m/%Y %H:%M')" >"$tmp/sshplus-backup/INFO"
+	tar cf "$out" -C "$tmp" sshplus-backup 2>/dev/null
+	rm -rf "$tmp"
+	echo "$out"
+}
+
+# Crea o actualiza un usuario con su hash de contraseña ya cifrado
+importar_usuario() {
+	local u=$1 hash=$2 exp=$3 lim=$4
+	[[ $u =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}$ ]] || return 1
+	[[ $u == root ]] && return 1
+	if id "$u" >/dev/null 2>&1; then
+		# Nunca modificar cuentas del sistema
+		(($(id -u "$u") < 1000)) && return 1
+		# Ni usuarios con shell real (ej. "ubuntu", el admin del VPS)
+		getent passwd "$u" | cut -d: -f7 | grep -qE '(false|nologin)$' || return 1
+	else
+		useradd -M -s /bin/false "$u" >/dev/null 2>&1 || return 1
+	fi
+	[[ -n $hash ]] && usermod -p "$hash" "$u" >/dev/null 2>&1
+	if [[ $exp =~ ^[0-9]+$ ]]; then
+		chage -E "$(date -d "@$((exp * 86400))" +%Y-%m-%d)" "$u" >/dev/null 2>&1
+	fi
+	[[ $lim =~ ^[0-9]+$ ]] || lim=1
+	touch "$DB"
+	sed -i "/^$u /d" "$DB"
+	echo "$u $lim" >>"$DB"
+	return 0
+}
+
+restaurar() {
+	local f=${1:-$DEF} tmp n=0 u hash exp lim
+	[[ -f $f ]] || { echo "No se encontró $f"; return 1; }
+	tmp=$(mktemp -d)
+	tar xf "$f" -C "$tmp" 2>/dev/null || { rm -rf "$tmp"; echo "Archivo de backup inválido"; return 1; }
+	mkdir -p "$SENHA"
+
+	if [[ -f $tmp/sshplus-backup/usuarios.txt ]]; then
+		# Formato nuevo
+		while IFS=: read -r u hash exp lim; do
+			[[ -z $u ]] && continue
+			importar_usuario "$u" "$hash" "$exp" "$lim" && n=$((n + 1))
+		done <"$tmp/sshplus-backup/usuarios.txt"
+		[[ -d $tmp/sshplus-backup/senha ]] && cp -f "$tmp"/sshplus-backup/senha/* "$SENHA"/ 2>/dev/null
+		[[ -d $tmp/sshplus-backup/token ]] && { mkdir -p /etc/token; cp -rf "$tmp"/sshplus-backup/token/. /etc/token/; }
+		[[ -d $tmp/sshplus-backup/bot ]] && { mkdir -p /etc/bot; cp -rf "$tmp"/sshplus-backup/bot/. /etc/bot/; }
+		[[ -d $tmp/sshplus-backup/BOT ]] && { mkdir -p /root/BOT; cp -rf "$tmp"/sshplus-backup/BOT/. /root/BOT/; }
+		[[ -d $tmp/sshplus-backup/v2ray ]] && { mkdir -p /etc/SSHPlus/v2ray; cp -rf "$tmp"/sshplus-backup/v2ray/. /etc/SSHPlus/v2ray/; }
+	elif [[ -f $tmp/etc/passwd && -f $tmp/etc/shadow ]]; then
+		# Formato viejo: tomar SOLO los usuarios de clientes, nunca root ni el sistema
+		while IFS=: read -r u _ uid _ _ _ sh; do
+			[[ $uid =~ ^[0-9]+$ ]] && ((uid >= 1000)) && [[ $u != nobody && $sh =~ (false|nologin)$ ]] || continue
+			hash=$(awk -F: -v u="$u" '$1==u {print $2}' "$tmp/etc/shadow")
+			exp=$(awk -F: -v u="$u" '$1==u {print $8}' "$tmp/etc/shadow")
+			lim=$(awk -v u="$u" '$1==u {print $2}' "$tmp/root/usuarios.db" 2>/dev/null)
+			importar_usuario "$u" "$hash" "$exp" "$lim" && n=$((n + 1))
+		done <"$tmp/etc/passwd"
+		[[ -d $tmp/etc/SSHPlus/senha ]] && cp -f "$tmp"/etc/SSHPlus/senha/* "$SENHA"/ 2>/dev/null
+		[[ -d $tmp/etc/bot ]] && { mkdir -p /etc/bot; cp -rf "$tmp"/etc/bot/. /etc/bot/; }
+	else
+		rm -rf "$tmp"; echo "El archivo no es un backup de SSHPlus"; return 1
+	fi
+	rm -rf "$tmp"
+	echo "$n"
+}
+
+case $1 in
+	--crear) crear "$2" ;;
+	--restaurar) restaurar "$2" ;;
+	*) echo "Uso: sshbackup --crear [archivo] | --restaurar [archivo]"; exit 1 ;;
+esac

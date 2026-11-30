@@ -76,7 +76,7 @@ backbot=$1
 		then
 			rm -rf $HOME/backup.vps > /dev/null 2>&1
 			sleep 1
-			tar cvf /root/backup.vps /root/usuarios.db /etc/shadow /etc/passwd /etc/group /etc/gshadow /etc/SSHPlus/senha > /dev/null 2>&1
+			/bin/sshbackup --crear /root/backup.vps > /dev/null 2>&1
 			echo ""
 			echo -e "\033[1;32mBACKUP CREADO CON EXITO  !\033[0m"
 			echo ""
@@ -105,7 +105,7 @@ backbot=$1
 			echo ""
 			echo -e "\033[1;32mCREANDO BACKUP .\033[0m"
 			echo ""
-			tar cvf /root/backup.vps /etc/shadow /etc/passwd /etc/group /etc/gshadow /etc/SSHPlus/senha > /dev/null 2>&1
+			/bin/sshbackup --crear /root/backup.vps > /dev/null 2>&1
 			sleep 2s
 			echo ""
 			echo -e "\033[1;33mO Arquivo \033[1;32mbackup.vps"
@@ -120,12 +120,10 @@ backbot=$1
 			echo -e "\033[1;36mRestaurando backup..."
 			echo ""
 			sleep 2s
-			cp /root/backup.vps /backup.vps
-			cd /
-			tar -xvf backup.vps
-			rm /backup.vps
+			_n=$(/bin/sshbackup --restaurar /root/backup.vps)
 			echo ""
-			echo -e "\033[1;36mUsuários e\033[1;36m senhas importados com sucesso.\033[0m"
+			echo -e "\033[1;36mUsuarios restaurados: \033[1;32m$_n\033[0m"
+			echo -e "\033[1;33m(La contraseña de root y los usuarios del sistema no se modifican)\033[0m"
 			echo ""
 			exit
 		else
@@ -141,7 +139,7 @@ backbot=$1
 	fi
 } || {
 	rm /root/backup.vps 1>/dev/null 2>/dev/null
-	tar cvf /root/backup.vps /root/usuarios.db /etc/shadow /etc/passwd /etc/group /etc/gshadow /etc/bot /etc/SSHPlus/senha > /dev/null 2>&1
+	/bin/sshbackup --crear /root/backup.vps > /dev/null 2>&1
 	[[ -d "/etc/SSHPlus/backups" ]] && mv /root/backup.vps /etc/SSHPlus/backups/backup.vps
 	exit
 }

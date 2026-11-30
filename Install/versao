@@ -1,5 +1,7 @@
-VERSAO: 54
+VERSAO: 55
 
+Backup seguro: ya no cambia la contraseña de root
+Opcion 16 ahora es PRUEBA POR HORAS (se quito Monitor User)
 Nuevo: Suspender / reactivar usuario (opcion 19)
 Nuevo: Crear usuarios en lote (opcion 22)
 Nuevo: Usuario de prueba por horas (opcion 24)
