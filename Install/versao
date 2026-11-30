@@ -1,5 +1,7 @@
-VERSAO: 56
+VERSAO: 57
 
+Menu 2 renumerado: se quitaron Agregar/Quitar Host (eran de Squid)
+Actualizar script ahora es la opcion 28 del Menu 2
 Nuevo: VIGIA anti-abuso (Menu 2 - 33)
 Backup seguro: ya no cambia la contraseña de root
 Opcion 16 ahora es PRUEBA POR HORAS (se quito Monitor User)

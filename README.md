@@ -28,6 +28,8 @@ Después, el comando principal es `menu`.
   compilados del código en `checkuser-src/` (CheckUser-Go 0.1.12, MIT) con validación del nombre
   de usuario para que no se puedan inyectar argumentos por la URL.
 - **USUARIO Normal (opción 1)**: ahora pide la contraseña; con Enter se genera una automática.
+- **Versión 57**: se quitaron AGREGAR/QUITAR HOST (solo servían para Squid) y se renumeró el Menú 2
+  (21-32). ACTUALIZAR SCRIPT pasa a ser la 28, VIGIA la 31 y VOLVER la 32.
 - **Versión 56**: VIGIA anti-abuso en el Menú 2 (opción 33): conexiones y escaneos por usuario,
   checkers de correo, bloqueo de usuarios/puertos, límite de tráfico diario y monitor automático.
 - **Versión 55**: backup seguro (`Modulos/sshbackup`). BACKUP USER, el backup a Telegram y el
