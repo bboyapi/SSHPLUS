@@ -22,6 +22,12 @@ Después, el comando principal es `menu`.
 
 **Nuevo**
 - Menú opción **22 – USUARIO TOKEN** (`Modulos/TOKEN`): crea usuarios token con cliente, días y límite.
+- Menú opción **23 – CHECKUSER**: instala el CheckUser de DTunnel (apps tipo DTunnel muestran
+  vencimiento, límite y conexiones). Elige puerto (2052 por defecto), HTTPS opcional con dominio
+  DTunnel, ver/borrar dispositivos y desinstalar. Binarios amd64/arm64 en `Install/checkuser/`,
+  compilados del código en `checkuser-src/` (CheckUser-Go 0.1.12, MIT) con validación del nombre
+  de usuario para que no se puedan inyectar argumentos por la URL.
+- **USUARIO Normal (opción 1)**: ahora pide la contraseña; con Enter se genera una automática.
 
 **Seguridad**
 - Se quitó el rastreador `iplogger.org` que se ejecutaba al instalar.
@@ -55,6 +61,7 @@ Después, el comando principal es `menu`.
 
 ## Notas
 
+- Para recompilar CheckUser: `cd checkuser-src && CGO_ENABLED=0 go build -ldflags="-s -w" -o checkuser ./src`.
 - `Install/key` y `Slowdns/server.key` son claves privadas **compartidas** con todas las copias públicas
   de SSHPlus. Si cambias la de SlowDNS, tendrás que actualizar la clave pública en tus apps.
 - El archivo `admrufu-install.sh` es el instalador de ADMRufu (otro proyecto); no lo usa SSHPlus.

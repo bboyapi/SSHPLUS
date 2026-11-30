@@ -1,0 +1,179 @@
+#!/bin/bash
+# CHECKUSER para SSHPlus (bboyapi)
+# Servidor CheckUser-Go (DTunnel0) compilado desde el codigo fuente incluido en
+# el repo, con validacion de nombre de usuario. Las apps tipo DTunnel lo usan
+# para mostrar vencimiento, limite y conexiones del usuario.
+
+REPO_RAW="https://raw.githubusercontent.com/bboyapi/SSHPLUS/main"
+BIN=/usr/local/bin/checkuser
+UNIT=/etc/systemd/system/checkuser.service
+CONF=/etc/SSHPlus/checkuser.conf
+
+v="\033[1;32m"; a="\033[1;33m"; r="\033[1;31m"; c="\033[1;36m"; b="\033[1;37m"; f="\033[0m"
+
+pausa() { echo -ne "\n${a}ENTER para continuar...${f}"; read -r; }
+
+get_arch() {
+	case "$(uname -m)" in
+		x86_64 | amd64) echo amd64 ;;
+		aarch64 | arm64 | armv8*) echo arm64 ;;
+		*) echo unsupported ;;
+	esac
+}
+
+ip_publica() {
+	local ip
+	ip=$(cat /etc/IP 2>/dev/null)
+	[[ -z $ip ]] && ip=$(curl -s4 --max-time 5 https://ipv4.icanhazip.com)
+	[[ -z $ip ]] && ip=$(hostname -I | awk '{print $1}')
+	echo "$ip"
+}
+
+puerto_libre() {
+	! ss -ltn 2>/dev/null | awk '{print $4}' | grep -qE "[:.]$1$"
+}
+
+abrir_puerto() {
+	local p=$1
+	if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+		ufw allow "$p/tcp" >/dev/null 2>&1
+	fi
+	if command -v iptables >/dev/null && ! iptables -C INPUT -p tcp --dport "$p" -j ACCEPT 2>/dev/null; then
+		iptables -I INPUT -p tcp --dport "$p" -j ACCEPT 2>/dev/null
+		command -v netfilter-persistent >/dev/null && netfilter-persistent save >/dev/null 2>&1
+	fi
+}
+
+escribir_servicio() {
+	local port=$1 ssl=$2
+	cat >"$UNIT" <<EOF
+[Unit]
+Description=CheckUser (SSHPlus)
+After=network.target nss-lookup.target
+
+[Service]
+User=root
+WorkingDirectory=/root
+ExecStart=$BIN --start --port $port $ssl
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+	systemctl daemon-reload
+	systemctl enable checkuser >/dev/null 2>&1
+	systemctl restart checkuser
+}
+
+mostrar_url() {
+	[[ -f $CONF ]] || return
+	# shellcheck disable=SC1090
+	source "$CONF"
+	echo -e "\n${v}URL CheckUser:${c} $URL${f}"
+	echo -e "${b}Pégala en tu app (campo CheckUser).${f}"
+	echo -e "${b}Prueba en el navegador:${c} $URL/check/USUARIO?deviceId=test${f}"
+}
+
+instalar() {
+	local arch port ssl="" url resp dom ip
+	arch=$(get_arch)
+	[[ $arch == unsupported ]] && { echo -e "${r}Procesador no soportado ($(uname -m)).${f}"; pausa; return; }
+
+	echo -ne "${v}Puerto para CheckUser ${a}[2052]${v}: ${b}"; read -r port
+	port=${port:-2052}
+	[[ $port =~ ^[0-9]+$ && $port -ge 1 && $port -le 65535 ]] || { echo -e "${r}Puerto inválido.${f}"; pausa; return; }
+
+	echo -e "\n${a}HTTPS opcional:${b} usa un subdominio gratis de DTunnel detrás de Cloudflare."
+	echo -e "${b}(Se envía la IP de este VPS a dns.dtunnel.com.br. Cloudflare solo acepta"
+	echo -e " ciertos puertos, por eso con HTTPS se usa el 2053.)${f}"
+	echo -ne "${v}¿Activar HTTPS con dominio DTunnel? [s/N]: ${b}"; read -r resp
+
+	ip=$(ip_publica)
+	if [[ $resp =~ ^[SsYy]$ ]]; then
+		dom=$(curl -s --max-time 15 https://dns.dtunnel.com.br/api/v1/dns/create -X POST \
+			--data "{\"content\": \"$ip\", \"proxied\": true}" | grep -o '"domain": *"[^"]*"' | grep -o '"[^"]*"$' | tr -d '"')
+		if [[ -n $dom ]]; then
+			port=2053; ssl="--ssl"; url="https://$dom:$port"
+		else
+			echo -e "${r}No se pudo crear el dominio; se instala sin HTTPS.${f}"
+		fi
+	fi
+	[[ -z $url ]] && url="http://$ip:$port"
+
+	if ! systemctl is-active --quiet checkuser || ! grep -q -- "--port $port" "$UNIT" 2>/dev/null; then
+		puerto_libre "$port" || { echo -e "${r}El puerto $port ya está en uso.${f}"; pausa; return; }
+	fi
+
+	echo -e "\n${v}Descargando CheckUser ($arch)...${f}"
+	systemctl stop checkuser >/dev/null 2>&1
+	if ! wget -q -O "$BIN.tmp" "$REPO_RAW/Install/checkuser/checkuser-linux-$arch" || ! [[ -s $BIN.tmp ]]; then
+		rm -f "$BIN.tmp"; echo -e "${r}Error al descargar el binario.${f}"; pausa; return
+	fi
+	mv -f "$BIN.tmp" "$BIN" && chmod 755 "$BIN"
+
+	escribir_servicio "$port" "$ssl"
+	abrir_puerto "$port"
+	mkdir -p /etc/SSHPlus
+	printf 'PORT=%s\nURL=%s\n' "$port" "$url" >"$CONF"
+
+	sleep 2
+	if systemctl is-active --quiet checkuser; then
+		echo -e "\n${v}✔ CheckUser instalado ($($BIN --version 2>/dev/null))${f}"
+		mostrar_url
+	else
+		echo -e "\n${r}El servicio no arrancó. Revisa: journalctl -u checkuser -n 30${f}"
+	fi
+	pausa
+}
+
+desinstalar() {
+	echo -ne "${r}¿Desinstalar CheckUser? [s/N]: ${b}"; read -r resp
+	[[ $resp =~ ^[SsYy]$ ]] || return
+	systemctl stop checkuser >/dev/null 2>&1
+	systemctl disable checkuser >/dev/null 2>&1
+	rm -f "$UNIT" "$BIN" "$CONF"
+	systemctl daemon-reload
+	echo -e "${v}✔ CheckUser removido.${f}"
+	pausa
+}
+
+dispositivos() {
+	[[ -x $BIN ]] || { echo -e "${r}CheckUser no está instalado.${f}"; pausa; return; }
+	echo -ne "${v}Usuario (Enter = todos): ${b}"; read -r u
+	if [[ -z $u ]]; then
+		(cd /root && "$BIN" --list-all-devices)
+	else
+		(cd /root && "$BIN" --list-devices "$u")
+		echo -ne "\n${a}¿Borrar los dispositivos de $u? [s/N]: ${b}"; read -r resp
+		[[ $resp =~ ^[SsYy]$ ]] && (cd /root && "$BIN" --delete-devices "$u") && echo -e "${v}✔ Borrados.${f}"
+	fi
+	pausa
+}
+
+while true; do
+	clear
+	echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+	if [[ -x $BIN ]]; then
+		systemctl is-active --quiet checkuser && est="${v}ACTIVO" || est="${r}DETENIDO"
+		echo -e "        ${a}CHECKUSER ${b}$($BIN --version 2>/dev/null | cut -d' ' -f2)  $est${f}"
+	else
+		echo -e "        ${a}CHECKUSER ${r}[NO INSTALADO]${f}"
+	fi
+	echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+	[[ -x $BIN ]] && mostrar_url && echo
+	echo -e "${v}[01]${a} INSTALAR / REINSTALAR"
+	echo -e "${v}[02]${a} REINICIAR SERVICIO"
+	echo -e "${v}[03]${a} VER / BORRAR DISPOSITIVOS"
+	echo -e "${v}[04]${a} DESINSTALAR"
+	echo -e "${v}[00]${a} VOLVER${f}"
+	echo -ne "\n${v}Opción: ${b}"; read -r op
+	case $op in
+		1 | 01) instalar ;;
+		2 | 02) systemctl restart checkuser 2>/dev/null && echo -e "${v}✔ Reiniciado.${f}" || echo -e "${r}No está instalado.${f}"; sleep 2 ;;
+		3 | 03) dispositivos ;;
+		4 | 04) desinstalar ;;
+		0 | 00) break ;;
+		*) echo -e "${r}Opción inválida.${f}"; sleep 1 ;;
+	esac
+done

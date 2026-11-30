@@ -353,6 +353,7 @@ _onlin=$(printf '%-3s' "$_onli")
 CPU_USAGE=$(_cpu_uso)
 _userexp=$(printf '%-5s' "$_expuser")
 _tuser=$(awk -F: '$3>=1000 {print $1}' /etc/passwd | grep -v nobody | wc -l)
+systemctl is-active --quiet checkuser 2>/dev/null && stscu="\033[1;32m◉ " || stscu="\033[1;31m○ "
 clear
 echo -e "\e[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\e[0m"
 echo -e "${cyan} SISTEMA        MEMORIA RAM      PROCESADOR "
@@ -372,7 +373,7 @@ echo -e "
   ${v}-09-${amarillo}INFO DE  USUARIOS     ${v}-19- ${amarillo}LIMPIAR RAM $stson   
   ${v}-10-${amarillo} MENU INSTALADOR      ${v}-20-${amarillo}INFO VPS   ${fin}     
   ${v}-22-${amarillo}USUARIO TOKEN          ${v}-21-${amarillo}Menu2 
-  ${r}-00-${amarillo}SALIR❌ 
+  ${v}-23-${amarillo}CHECKUSER $stscu       ${r}-00-${amarillo}SALIR❌ 
   ${fin}${rojo}"
 echo ""
 echo -e "\e[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\e[0m"
@@ -481,6 +482,10 @@ case "$x" in
    clear
    TOKEN
    echo -ne "\n${rojo} ENTER ${amarillo}para VOLVER al ${verde}MENU!\e[0m"; read
+   ;;
+   23)
+   clear
+   checkuser-menu
    ;;
    0 | 00)
    echo -e "${rojo}C H A U U U U 🖐🏻🤚🏻✌🏻✌🏻👍🏻👍🏻...\e[0m"

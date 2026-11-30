@@ -10,3 +10,4 @@ Install/badvpn-udpgw binary
 Install/jq-linux64 binary
 Slowdns/dns binary
 Slowdns/dns-server binary
+Install/checkuser/* binary
