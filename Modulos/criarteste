@@ -381,16 +381,17 @@ echo -e "${melon}               == Token Auth == (${amarillo}onlycode${cierre}${
 ${bar1}
 ${morado}TOTAL DE REGISTROS: ${rojo}>${cierre} ${azul}TOKEN: ${blanco}$No_token  ${cierre}
 ${bar3}
-${azul}[1]${cierre} ${rojo}>${cierre} ${blanco}AGREGAR ${verdeR}TOKEN${cierre}
-${azul}[2]${cierre} ${rojo}>${cierre} ${blanco}ELIMINAR ${rojo}TOKEN${cierre}
-${azul}[3]${cierre} ${rojo}>${cierre} ${blanco}EDITAR FECHA ${verde}TOKEN${cierre}
-${azul}[4]${cierre} ${rojo}>${cierre} ${blanco}LISTA de ${verde}TOKEN${cierre}
-${azul}[5]${cierre} ${rojo}>${cierre} ${blanco}ELIMINAR ${verde}TOKEN ${blanco}Expirados${cierre}
-${azul}[6]${cierre} ${rojo}>${cierre} ${blanco}Informacion de Clientes${cierre}
-${azul}[7]${cierre} ${rojo}>${cierre} ${blanco}TOKEN ${verdeR}ONLINES${cierre}
-${azul}[0]${cierre} ${rojo}>${cierre} ${rojo}SALIR al Menu${cierre}
+\033[1;31m[\033[1;36m01\033[1;31m] \033[1;33m• \033[1;37mAGREGAR TOKEN\033[0m
+\033[1;31m[\033[1;36m02\033[1;31m] \033[1;33m• \033[1;37mELIMINAR TOKEN\033[0m
+\033[1;31m[\033[1;36m03\033[1;31m] \033[1;33m• \033[1;37mEDITAR FECHA TOKEN\033[0m
+\033[1;31m[\033[1;36m04\033[1;31m] \033[1;33m• \033[1;37mLISTA DE TOKENS\033[0m
+\033[1;31m[\033[1;36m05\033[1;31m] \033[1;33m• \033[1;37mELIMINAR TOKENS EXPIRADOS\033[0m
+\033[1;31m[\033[1;36m06\033[1;31m] \033[1;33m• \033[1;37mINFORMACION DE CLIENTES\033[0m
+\033[1;31m[\033[1;36m07\033[1;31m] \033[1;33m• \033[1;37mTOKENS ONLINE\033[0m
+\033[1;31m[\033[1;36m00\033[1;31m] \033[1;33m• \033[1;37mVOLVER AL MENU\033[0m
 ${bar2}"
 read -p "$(echo -e "${blanco}seleccione [0-7]:${cierre}")" selection
+[[ $selection =~ ^0[0-9]$ ]] && selection=${selection#0}
 case "$selection" in
 	1)crear ;;
 	2)eliminar ;;

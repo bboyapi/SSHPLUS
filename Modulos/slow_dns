@@ -36,12 +36,14 @@ installslowdns() {
 }
 initslow() {
     [[ $(ss -lu | grep -wc '5300') != '0' ]] && {
-        echo -e "\n${RED}[${CYAN}1${RED}] ${YELLOW}PARAR O SLOWDNS${SCOLOR}"
-        echo -e "${RED}[${CYAN}2${RED}] ${YELLOW}REMOVER O SLOWDNS${SCOLOR}"
-        echo -e "${RED}[${CYAN}3${RED}] ${YELLOW}EXIBIR INFORMACOES${SCOLOR}"
-        echo -e "${RED}[${CYAN}0${RED}] ${YELLOW}VOLTAR${SCOLOR}"
+        echo
+        echo -e "\033[1;31m[\033[1;36m01\033[1;31m] \033[1;33m• \033[1;37mDETENER SLOWDNS\033[0m"
+        echo -e "\033[1;31m[\033[1;36m02\033[1;31m] \033[1;33m• \033[1;37mREMOVER SLOWDNS\033[0m"
+        echo -e "\033[1;31m[\033[1;36m03\033[1;31m] \033[1;33m• \033[1;37mVER INFORMACION\033[0m"
+        echo -e "\033[1;31m[\033[1;36m00\033[1;31m] \033[1;33m• \033[1;37mVOLVER\033[0m"
         echo -ne "\n${GREEN}INFORME UMA OPCAO${SCOLOR}: "
         read op
+        [[ $op =~ ^0[0-9]$ ]] && op=${op#0}
         if [[ "$op" == '1' ]]; then
             screen -r -S "slow_dns" -X quit >/dev/null 2>&1
             screen -wipe >/dev/null 2>&1
@@ -88,13 +90,15 @@ initslow() {
             sleep 1.5
             initslow
         }
-        echo -e "\n${RED}[${CYAN}1${RED}] ${YELLOW}SLOWDNS SSH${SCOLOR}"
-        echo -e "${RED}[${CYAN}2${RED}] ${YELLOW}SLOWDNS SSL${SCOLOR}"
-        echo -e "${RED}[${CYAN}3${RED}] ${YELLOW}SLOWDNS SSLH${SCOLOR}"
-        echo -e "${RED}[${CYAN}4${RED}] ${YELLOW}SLOWDNS OPENVPN${SCOLOR}"
-        echo -e "${RED}[${CYAN}0${RED}] ${YELLOW}VOLTAR${SCOLOR}"
+        echo
+        echo -e "\033[1;31m[\033[1;36m01\033[1;31m] \033[1;33m• \033[1;37mSLOWDNS SSH\033[0m"
+        echo -e "\033[1;31m[\033[1;36m02\033[1;31m] \033[1;33m• \033[1;37mSLOWDNS SSL\033[0m"
+        echo -e "\033[1;31m[\033[1;36m03\033[1;31m] \033[1;33m• \033[1;37mSLOWDNS SSLH\033[0m"
+        echo -e "\033[1;31m[\033[1;36m04\033[1;31m] \033[1;33m• \033[1;37mSLOWDNS OPENVPN\033[0m"
+        echo -e "\033[1;31m[\033[1;36m00\033[1;31m] \033[1;33m• \033[1;37mVOLVER\033[0m"
         echo -ne "\n${GREEN}INFORME UMA OPCAO${SCOLOR}: "
         read opcc
+        [[ $opcc =~ ^0[0-9]$ ]] && opcc=${opcc#0}
         if [[ "$opcc" == '1' ]]; then
             ptdns='22'
         elif [[ "$opcc" == '2' ]]; then

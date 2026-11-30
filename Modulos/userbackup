@@ -65,11 +65,12 @@ backbot=$1
 	}
 	echo -e "\E[44;1;37m             Gerenciador De Backups              \E[0m"
 	echo ""
-	echo -e "\033[1;31m[\033[1;36m1\033[1;31m] \033[1;37m• \033[1;33mCREAR BACKUP DE TUS USER"
-	echo -e "\033[1;31m[\033[1;36m2\033[1;31m] \033[1;37m• \033[1;33mRESTAURAR BACKUP"
-	echo -e "\033[1;31m[\033[1;36m3\033[1;31m] \033[1;37m• \033[1;33mVOLVER\033[1;37m"
+	echo -e "\033[1;31m[\033[1;36m01\033[1;31m] \033[1;33m• \033[1;37mCREAR BACKUP DE USUARIOS\033[0m"
+	echo -e "\033[1;31m[\033[1;36m02\033[1;31m] \033[1;33m• \033[1;37mRESTAURAR BACKUP\033[0m"
+	echo -e "\033[1;31m[\033[1;36m03\033[1;31m] \033[1;33m• \033[1;37mVOLVER\033[0m"
 	echo ""
 	echo -ne "\033[1;32m QUE DESEA HACER\033[1;31m ?\033[1;37m : "; read opcao
+	[[ $opcao =~ ^0[0-9]$ ]] && opcao=${opcao#0}
 	if [[ "$opcao" = '1' ]]; then
 		if [ -f "/root/usuarios.db" ]
 		then
