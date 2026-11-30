@@ -1,0 +1,37 @@
+#!/bin/bash
+# Suspender / reactivar usuarios SSH sin borrarlos (SSHPlus bboyapi)
+# Bloquea la contraseña (usermod -L) y cierra sus conexiones. Al reactivar
+# vuelve a funcionar con la misma contraseña, fecha y limite.
+R='\033[1;31m'; C='\033[1;36m'; W='\033[1;37m'; Y='\033[1;33m'; G='\033[1;32m'; F='\033[0m'
+LISTA=/etc/SSHPlus/suspendidos
+mkdir -p /etc/SSHPlus; touch "$LISTA"
+
+bloqueado() { passwd -S "$1" 2>/dev/null | awk '{print $2}' | grep -q '^L'; }
+
+clear
+echo -e "\E[44;1;37m        SUSPENDER / REACTIVAR USUARIO        \E[0m\n"
+mapfile -t usuarios < <(awk -F: '$3>=1000 && $1!="nobody" {print $1}' /etc/passwd | sort)
+[[ ${#usuarios[@]} -eq 0 ]] && { echo -e "${R}No hay usuarios.${F}"; exit 0; }
+i=0
+for u in "${usuarios[@]}"; do
+	i=$((i + 1))
+	bloqueado "$u" && est="${R}SUSPENDIDO" || est="${G}activo"
+	printf "${R}[${C}%02d${R}] ${W}%-20s %b${F}\n" "$i" "$u" "$est"
+done
+echo -ne "\n${G}Número o nombre de usuario ${Y}(Enter = volver)${G}: ${W}"; read -r sel
+[[ -z $sel ]] && exit 0
+if [[ $sel =~ ^[0-9]+$ ]] && ((sel >= 1 && sel <= ${#usuarios[@]})); then
+	user=${usuarios[$((sel - 1))]}
+else
+	user=$sel
+fi
+id "$user" >/dev/null 2>&1 || { echo -e "${R}El usuario no existe.${F}"; exit 1; }
+
+if bloqueado "$user"; then
+	usermod -U "$user" && sed -i "/^$user$/d" "$LISTA"
+	echo -e "\n${G}✔ $user REACTIVADO.${F}"
+else
+	usermod -L "$user" && { grep -qx "$user" "$LISTA" || echo "$user" >>"$LISTA"; }
+	pkill -u "$user" >/dev/null 2>&1
+	echo -e "\n${Y}✔ $user SUSPENDIDO.${W} No podrá conectarse hasta reactivarlo.${F}"
+fi

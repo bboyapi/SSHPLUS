@@ -1,0 +1,123 @@
+#!/bin/bash
+# WS-EPRO (websocket -> SSH) - SSHPlus bboyapi
+# Binario y configuracion desde el repo propio. Sin borrar historial ni reiniciar.
+
+REPO_RAW="https://raw.githubusercontent.com/bboyapi/SSHPLUS/main"
+BIN=/usr/local/bin/ws-epro
+CFG_DIR=/usr/local/etc/ws-epro
+CFG=$CFG_DIR/config.yml
+UNIT=/etc/systemd/system/ws-epro.service
+
+R='\033[1;31m'; C='\033[1;36m'; W='\033[1;37m'; Y='\033[1;33m'; G='\033[1;32m'; F='\033[0m'
+op() { echo -e "${R}[${C}$1${R}] ${Y}• ${W}$2${F}"; }
+pausa() { echo -ne "\n${Y}ENTER para volver...${F}"; read -r; }
+valido() { [[ $1 =~ ^[0-9]+$ && $1 -ge 1 && $1 -le 65535 ]]; }
+
+ssh_port() { grep -E '^Port ' /etc/ssh/sshd_config 2>/dev/null | awk '{print $2}' | head -1; }
+
+escribir_config() {
+	mkdir -p "$CFG_DIR"
+	cat >"$CFG" <<CFGEOF
+# verbose level 0=info, 1=verbose, 2=very verbose
+verbose: 0
+listen:
+##openssh
+- target_host: 127.0.0.1
+##portopenssh
+  target_port: $1
+##wsopenssh
+  listen_port: $2
+CFGEOF
+}
+
+pedir_puertos() {
+	local def; def=$(ssh_port); def=${def:-22}
+	echo -ne "${G}Puerto local (SSH/Dropbear) ${Y}[$def]${G}: ${W}"; read -r tport; tport=${tport:-$def}
+	echo -ne "${G}Puerto WS-EPRO para la app ${Y}[8880]${G}: ${W}"; read -r lport; lport=${lport:-8880}
+	valido "$tport" && valido "$lport" || { echo -e "${R}Puerto inválido.${F}"; return 1; }
+	if ss -ltnH 2>/dev/null | awk '{print $4}' | grep -qE "[:.]$lport$" && ! ss -ltnpH 2>/dev/null | grep -E "[:.]$lport " | grep -q ws-epro; then
+		echo -e "${R}El puerto $lport ya está en uso.${F}"; return 1
+	fi
+}
+
+instalar() {
+	[[ $(uname -m) != x86_64 ]] && { echo -e "${R}WS-EPRO solo funciona en procesadores x86_64 (amd64).${F}"; pausa; return; }
+	pedir_puertos || { pausa; return; }
+	systemctl stop ws-epro >/dev/null 2>&1
+	if ! wget -q -O "$BIN.tmp" "$REPO_RAW/Install/wsepro/ws-epro" || [[ ! -s $BIN.tmp ]]; then
+		rm -f "$BIN.tmp"; echo -e "${R}Error al descargar ws-epro.${F}"; pausa; return
+	fi
+	mv -f "$BIN.tmp" "$BIN"; chmod 755 "$BIN"
+	escribir_config "$tport" "$lport"
+	cat >"$UNIT" <<UNITEOF
+[Unit]
+Description=ws-epro (SSHPlus)
+After=network.target
+
+[Service]
+User=nobody
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ExecStart=$BIN -f $CFG
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+UNITEOF
+	systemctl daemon-reload
+	systemctl enable ws-epro >/dev/null 2>&1
+	systemctl restart ws-epro
+	sleep 2
+	if systemctl is-active --quiet ws-epro; then
+		echo -e "\n${G}✔ WS-EPRO activo${F}  ${W}Puerto app: ${C}$lport${W} → SSH ${C}$tport${F}"
+	else
+		echo -e "\n${R}No arrancó. Revisa: journalctl -u ws-epro -n 30${F}"
+	fi
+	pausa
+}
+
+cambiar() {
+	[[ -x $BIN ]] || { echo -e "${R}WS-EPRO no está instalado.${F}"; pausa; return; }
+	pedir_puertos || { pausa; return; }
+	escribir_config "$tport" "$lport"
+	systemctl restart ws-epro
+	echo -e "${G}✔ Puertos cambiados: $lport → $tport${F}"; pausa
+}
+
+desinstalar() {
+	echo -ne "${R}¿Desinstalar WS-EPRO? [s/N]: ${W}"; read -r r
+	[[ $r =~ ^[SsYy]$ ]] || return
+	systemctl stop ws-epro >/dev/null 2>&1
+	systemctl disable ws-epro >/dev/null 2>&1
+	rm -f "$UNIT" "$BIN"; rm -rf "$CFG_DIR"; systemctl daemon-reload
+	echo -e "${G}✔ Desinstalado.${F}"; pausa
+}
+
+while true; do
+	clear
+	echo -e "\E[44;1;37m              WS-EPRO               \E[0m\n"
+	if [[ -x $BIN ]]; then
+		systemctl is-active --quiet ws-epro && est="${G}ACTIVO" || est="${R}DETENIDO"
+		lp=$(grep -o 'listen_port: *[0-9]*' "$CFG" 2>/dev/null | grep -o '[0-9]*')
+		tp=$(grep -o 'target_port: *[0-9]*' "$CFG" 2>/dev/null | grep -o '[0-9]*')
+		echo -e "${W}Estado: $est${F}   ${W}Puerto: ${C}$lp${W} → ${C}$tp${F}\n"
+	else
+		echo -e "${W}Estado: ${R}NO INSTALADO${F}\n"
+	fi
+	op 01 "INSTALAR / REINSTALAR WS-EPRO"
+	op 02 "CAMBIAR PUERTOS"
+	op 03 "REINICIAR SERVICIO"
+	op 04 "DESINSTALAR"
+	op 00 "VOLVER"
+	echo -ne "\n${G}Opción: ${W}"; read -r x
+	case ${x#0} in
+		1) instalar ;;
+		2) cambiar ;;
+		3) systemctl restart ws-epro 2>/dev/null && echo -e "${G}✔ Reiniciado${F}" || echo -e "${R}No está instalado${F}"; sleep 2 ;;
+		4) desinstalar ;;
+		0 | "") break ;;
+		*) echo -e "${R}Opción inválida${F}"; sleep 1 ;;
+	esac
+done

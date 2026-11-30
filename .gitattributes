@@ -11,3 +11,5 @@ Install/jq-linux64 binary
 Slowdns/dns binary
 Slowdns/dns-server binary
 Install/checkuser/* binary
+Install/udp/udp-custom binary
+Install/wsepro/ws-epro binary

@@ -1,0 +1,42 @@
+#!/bin/bash
+# Crear varios usuarios SSH de una vez (SSHPlus bboyapi)
+R='\033[1;31m'; C='\033[1;36m'; W='\033[1;37m'; Y='\033[1;33m'; G='\033[1;32m'; F='\033[0m'
+err() { echo -e "\n${R}$1${F}\n"; exit 1; }
+clear
+echo -e "\E[44;1;37m           CREAR USUARIOS EN LOTE            \E[0m\n"
+echo -ne "${G}Prefijo del nombre ${Y}(ej: cliente)${G}: ${W}"; read -r pref
+[[ $pref =~ ^[a-zA-Z][a-zA-Z0-9]{1,20}$ ]] || err "Prefijo inválido (solo letras y números, empieza con letra)."
+echo -ne "${G}Cantidad de usuarios ${Y}(1-100)${G}: ${W}"; read -r cant
+[[ $cant =~ ^[0-9]+$ ]] && ((cant >= 1 && cant <= 100)) || err "Cantidad inválida."
+echo -ne "${G}Empezar a numerar desde ${Y}[1]${G}: ${W}"; read -r ini; ini=${ini:-1}
+[[ $ini =~ ^[0-9]+$ ]] || err "Número inválido."
+echo -ne "${G}Contraseña ${Y}(Enter = una distinta automática para cada uno)${G}: ${W}"; read -r passfija
+[[ -n $passfija && (${#passfija} -lt 4 || $passfija =~ [[:space:]:]) ]] && err "Contraseña inválida (mínimo 4, sin espacios ni ':')."
+echo -ne "${G}Días de duración: ${W}"; read -r dias
+[[ $dias =~ ^[0-9]+$ ]] && ((dias >= 1)) || err "Días inválidos."
+echo -ne "${G}Límite de conexiones: ${W}"; read -r lim
+[[ $lim =~ ^[0-9]+$ ]] && ((lim >= 1)) || err "Límite inválido."
+
+final=$(date "+%Y-%m-%d" -d "+$dias days")
+venc=$(date "+%d/%m/%Y" -d "+$dias days")
+mkdir -p /etc/SSHPlus/senha
+salida="/root/lote-${pref}-$(date +%Y%m%d-%H%M).txt"
+: >"$salida"
+creados=0
+echo
+for ((n = ini; n < ini + cant; n++)); do
+	user="${pref}${n}"
+	if id "$user" >/dev/null 2>&1; then
+		echo -e "${Y}- $user ya existe, se omite${F}"; continue
+	fi
+	pass=${passfija:-$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 8)}
+	useradd -e "$final" -M -s /bin/false "$user" >/dev/null 2>&1 || { echo -e "${R}- $user no se pudo crear${F}"; continue; }
+	echo "$user:$pass" | chpasswd
+	echo "$pass" >"/etc/SSHPlus/senha/$user"
+	echo "$user $lim" >>/root/usuarios.db
+	printf '%-20s %-12s\n' "$user" "$pass" >>"$salida"
+	printf "${G}✔ ${W}%-20s ${C}%s${F}\n" "$user" "$pass"
+	creados=$((creados + 1))
+done
+echo -e "\n${G}Creados: ${W}$creados${G}  Vencen: ${W}$venc${G}  Límite: ${W}$lim${F}"
+[[ $creados -gt 0 ]] && echo -e "${G}Lista guardada en: ${W}$salida${F}" || rm -f "$salida"

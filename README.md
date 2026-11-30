@@ -28,6 +28,17 @@ Después, el comando principal es `menu`.
   compilados del código en `checkuser-src/` (CheckUser-Go 0.1.12, MIT) con validación del nombre
   de usuario para que no se puedan inyectar argumentos por la URL.
 - **USUARIO Normal (opción 1)**: ahora pide la contraseña; con Enter se genera una automática.
+- **Versión 54**:
+  - Suspender/reactivar usuario (19), crear usuarios en lote (22), prueba por horas que se borra sola (24).
+  - Aviso en el menú de usuarios que vencen en los próximos 3 días.
+  - Menú 2: backup automático diario a Telegram (27) y BBR + Fail2ban (32).
+  - MENU UDP (udp-custom) y WS-EPRO instalados desde `Install/udp` e `Install/wsepro` de este repo
+    (solo x86_64). Son binarios de la comunidad (ePro), sin código fuente; se revisaron sin encontrar
+    minería ni conexiones a servidores externos.
+  - Proxys Socks SSH / Websocket / Socks OpenVPN reescritos en Python 3 (antes no arrancaban en
+    Ubuntu 20+, y el Websocket ignoraba el puerto elegido). Cambiar el banner ya no borra la clave.
+  - Menú Token unificado (opción 13). Quitados: Limpiar RAM, Squid y SlowDNS JoaquinH2 (el script
+    original ya no existe).
 
 **Seguridad**
 - Se quitó el rastreador `iplogger.org` que se ejecutaba al instalar.

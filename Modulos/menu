@@ -212,6 +212,8 @@ menu2 (){
 stsbot=$(ps x | grep "bot_plus"|grep -v grep > /dev/null && echo -e "${verde}◉ " || echo -e "${rojo}○ ")
 stsbotteste=$(ps x | grep "bot_teste"|grep -v grep > /dev/null && echo -e "${verde}◉ " || echo -e "${rojo}○ ")
 autm=$(grep "menu;" /etc/profile > /dev/null && echo -e "${verde}◉ " || echo -e "${rojo}○ ")
+crontab -l 2>/dev/null | grep -q "backuptg --enviar" && stsbk="${verde}◉ " || stsbk="${rojo}○ "
+{ [[ $(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null) == bbr ]] || systemctl is-active --quiet fail2ban 2>/dev/null; } && stsred="${verde}◉ " || stsred="${rojo}○ "
 [[ ! -e /usr/lib/licence ]] && rm -rf /bin > /dev/null 2>&1
 if [[ "$(grep -c "Ubuntu" /etc/issue.net)" = "1" ]]; then
 system=$(cut -d' ' -f1 /etc/issue.net)
@@ -257,8 +259,9 @@ echo -e "  \033[1;31m[\033[1;36m21\033[1;31m] \033[1;33m• \033[1;37mAGREGAR HO
 echo -e "  \033[1;31m[\033[1;36m22\033[1;31m] \033[1;33m• \033[1;37mQUITAR HOST           \033[1;31m[\033[1;36m29\033[1;31m] \033[1;33m• \033[1;37mAUTO INICIO $autm\033[0m"
 echo -e "  \033[1;31m[\033[1;36m23\033[1;31m] \033[1;33m• \033[1;37mREINICIAR SISTEMA     \033[1;31m[\033[1;36m30\033[1;31m] \033[1;33m• \033[1;37mACTUALIZAR SCRIPT\033[0m"
 echo -e "  \033[1;31m[\033[1;36m24\033[1;31m] \033[1;33m• \033[1;37mLIMPIAR SERVICIOS     \033[1;31m[\033[1;36m31\033[1;31m] \033[1;33m• \033[1;37mBORRAR SCRIPT\033[0m"
-echo -e "  \033[1;31m[\033[1;36m25\033[1;31m] \033[1;33m• \033[1;37mBLOQUEAR TORRENT $stsf   \033[1;31m[\033[1;36m32\033[1;31m] \033[1;33m• \033[1;37mVOLVER\033[0m"
-echo -e "  \033[1;31m[\033[1;36m26\033[1;31m] \033[1;33m• \033[1;37mBOT TELEGRAM $stsbot       \033[1;31m[\033[1;36m00\033[1;31m] \033[1;33m• \033[1;37m\033[1;31mSALIR\033[0m"
+echo -e "  \033[1;31m[\033[1;36m25\033[1;31m] \033[1;33m• \033[1;37mBLOQUEAR TORRENT $stsf   \033[1;31m[\033[1;36m32\033[1;31m] \033[1;33m• \033[1;37mBBR Y FAIL2BAN $stsred\033[0m"
+echo -e "  \033[1;31m[\033[1;36m26\033[1;31m] \033[1;33m• \033[1;37mBOT TELEGRAM $stsbot       \033[1;31m[\033[1;36m33\033[1;31m] \033[1;33m• \033[1;37mVOLVER\033[0m"
+echo -e "  \033[1;31m[\033[1;36m27\033[1;31m] \033[1;33m• \033[1;37mBACKUP TELEGRAM $stsbk    \033[1;31m[\033[1;36m00\033[1;31m] \033[1;33m• \033[1;37m\033[1;31mSALIR\033[0m"
 echo ""
 echo -e "\e[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\e[0m"
 echo ""
@@ -292,7 +295,8 @@ case "$x" in
    botssh
    ;;
    27)
-   echo -e "\n\033[1;33mOpcion deshabilitada: el script original se descargaba de Dropbox sin codigo verificable.\033[0m"; sleep 3
+   clear
+   backuptg
    ;;
    28)
    clear
@@ -310,6 +314,10 @@ case "$x" in
    delscript
    ;;
    32)
+   clear
+   optired
+   ;;
+   33)
    menu
    ;;
    0|00)
@@ -360,21 +368,24 @@ echo -e "${cyan} SISTEMA        MEMORIA RAM      PROCESADOR "
 echo -e "${a} $_system   Ram:${a}$_ram  ${rojo} Cpu:${v} $_core \e[0m"
 echo -e "${rojo} Argentina🇦🇷     💾${v}$_usor     🖥${v} $CPU_USAGE% \e[0m"
 echo -e "${a} Onlines:${v} $_onlin    ${v}Expirados:${r} $_userexp ${b}Total:${v}$_tuser \e[0m"
+_pronto=$(awk -F: -v h=$(($(date +%s)/86400)) 'NR==FNR{if($3>=1000&&$1!="nobody")u[$1];next} ($1 in u)&&$8!=""&&$8>=h&&$8<=h+3{n++} END{print n+0}' /etc/passwd /etc/shadow 2>/dev/null)
+[[ ${_pronto:-0} -gt 0 ]] && echo -e "${amarillo} ⚠ Vencen en los próximos 3 días: ${rojo}$_pronto${amarillo} usuarios\e[0m"
 echo -e "\e[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\e[0m"
 bw="\e[1;37m"
 echo
-echo -e "  ${rojo}[${cyan}01${rojo}] ${amarillo}• ${bw}USUARIO NORMAL      ${rojo}[${cyan}13${rojo}] ${amarillo}• ${bw}MENU TOKEN${fin}"
-echo -e "  ${rojo}[${cyan}02${rojo}] ${amarillo}• ${bw}USUARIO HWID        ${rojo}[${cyan}14${rojo}] ${amarillo}• ${bw}PUERTOS ACTIVOS${fin}"
-echo -e "  ${rojo}[${cyan}03${rojo}] ${amarillo}• ${bw}REMOVER USUARIO     ${rojo}[${cyan}15${rojo}] ${amarillo}• ${bw}BACKUP USER${fin}"
-echo -e "  ${rojo}[${cyan}04${rojo}] ${amarillo}• ${bw}MONITOR ONLINE      ${rojo}[${cyan}16${rojo}] ${amarillo}• ${bw}MONITOR USER${fin}"
-echo -e "  ${rojo}[${cyan}05${rojo}] ${amarillo}• ${bw}EDITAR FECHA        ${rojo}[${cyan}17${rojo}] ${amarillo}• ${bw}LIMITER $stsl${fin}"
-echo -e "  ${rojo}[${cyan}06${rojo}] ${amarillo}• ${bw}EDITAR LIMITE       ${rojo}[${cyan}18${rojo}] ${amarillo}• ${bw}BAD VPN $stsu${fin}"
-echo -e "  ${rojo}[${cyan}07${rojo}] ${amarillo}• ${bw}EDITAR CONTRASEÑA   ${rojo}[${cyan}19${rojo}] ${amarillo}• ${bw}LIMPIAR RAM $stson${fin}"
-echo -e "  ${rojo}[${cyan}08${rojo}] ${amarillo}• ${bw}BORRAR EXPIRADOS    ${rojo}[${cyan}20${rojo}] ${amarillo}• ${bw}INFO VPS${fin}"
-echo -e "  ${rojo}[${cyan}09${rojo}] ${amarillo}• ${bw}INFO DE USUARIOS    ${rojo}[${cyan}21${rojo}] ${amarillo}• ${bw}MENU 2 ${verde}>>>${fin}"
-echo -e "  ${rojo}[${cyan}10${rojo}] ${amarillo}• ${bw}MENU INSTALADOR     ${rojo}[${cyan}22${rojo}] ${amarillo}• ${bw}USUARIO TOKEN${fin}"
-echo -e "  ${rojo}[${cyan}11${rojo}] ${amarillo}• ${bw}SPEEDTEST           ${rojo}[${cyan}23${rojo}] ${amarillo}• ${bw}CHECKUSER $stscu${fin}"
-echo -e "  ${rojo}[${cyan}12${rojo}] ${amarillo}• ${bw}BANNER SSH          ${rojo}[${cyan}00${rojo}] ${amarillo}• ${rojo}SALIR${fin}"
+echo -e "  \033[1;31m[\033[1;36m01\033[1;31m] \033[1;33m• \033[1;37mUSUARIO NORMAL       \033[1;31m[\033[1;36m13\033[1;31m] \033[1;33m• \033[1;37mMENU TOKEN\033[0m"
+echo -e "  \033[1;31m[\033[1;36m02\033[1;31m] \033[1;33m• \033[1;37mUSUARIO HWID         \033[1;31m[\033[1;36m14\033[1;31m] \033[1;33m• \033[1;37mPUERTOS ACTIVOS\033[0m"
+echo -e "  \033[1;31m[\033[1;36m03\033[1;31m] \033[1;33m• \033[1;37mREMOVER USUARIO      \033[1;31m[\033[1;36m15\033[1;31m] \033[1;33m• \033[1;37mBACKUP USER\033[0m"
+echo -e "  \033[1;31m[\033[1;36m04\033[1;31m] \033[1;33m• \033[1;37mMONITOR ONLINE       \033[1;31m[\033[1;36m16\033[1;31m] \033[1;33m• \033[1;37mMONITOR USER\033[0m"
+echo -e "  \033[1;31m[\033[1;36m05\033[1;31m] \033[1;33m• \033[1;37mEDITAR FECHA         \033[1;31m[\033[1;36m17\033[1;31m] \033[1;33m• \033[1;37mLIMITER $stsl\033[0m"
+echo -e "  \033[1;31m[\033[1;36m06\033[1;31m] \033[1;33m• \033[1;37mEDITAR LIMITE        \033[1;31m[\033[1;36m18\033[1;31m] \033[1;33m• \033[1;37mBAD VPN $stsu\033[0m"
+echo -e "  \033[1;31m[\033[1;36m07\033[1;31m] \033[1;33m• \033[1;37mEDITAR CONTRASEÑA    \033[1;31m[\033[1;36m19\033[1;31m] \033[1;33m• \033[1;37mSUSPENDER USUARIO\033[0m"
+echo -e "  \033[1;31m[\033[1;36m08\033[1;31m] \033[1;33m• \033[1;37mBORRAR EXPIRADOS     \033[1;31m[\033[1;36m20\033[1;31m] \033[1;33m• \033[1;37mINFO VPS\033[0m"
+echo -e "  \033[1;31m[\033[1;36m09\033[1;31m] \033[1;33m• \033[1;37mINFO DE USUARIOS     \033[1;31m[\033[1;36m21\033[1;31m] \033[1;33m• \033[1;37mMENU 2 \033[1;32m>>>\033[0m"
+echo -e "  \033[1;31m[\033[1;36m10\033[1;31m] \033[1;33m• \033[1;37mMENU INSTALADOR      \033[1;31m[\033[1;36m22\033[1;31m] \033[1;33m• \033[1;37mCREAR EN LOTE\033[0m"
+echo -e "  \033[1;31m[\033[1;36m11\033[1;31m] \033[1;33m• \033[1;37mSPEEDTEST            \033[1;31m[\033[1;36m23\033[1;31m] \033[1;33m• \033[1;37mCHECKUSER $stscu\033[0m"
+echo -e "  \033[1;31m[\033[1;36m12\033[1;31m] \033[1;33m• \033[1;37mBANNER SSH           \033[1;31m[\033[1;36m24\033[1;31m] \033[1;33m• \033[1;37mPRUEBA POR HORAS\033[0m"
+echo -e "  \033[1;31m[\033[1;36m00\033[1;31m] \033[1;33m• \033[1;37m\033[1;31mSALIR               \033[0m"
 echo ""
 echo -e "\e[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\e[0m"
 echo ""
@@ -435,7 +446,8 @@ case "$x" in
    ;;
    11)
    clear
-   apt install speedtest-cli -y && speedtest-cli --simple
+   command -v speedtest-cli >/dev/null || apt-get install -y speedtest-cli >/dev/null 2>&1
+   echo -e "${amarillo}Midiendo velocidad...${fin}"; speedtest-cli --simple --secure
    echo -ne "\n${rojo}ENTER ${amarillo}para VOLVER al ${verde}MENU!\e[0m"; read
    ;;
    12)
@@ -468,7 +480,9 @@ case "$x" in
    exit;
    ;;
    19)
-   sync & sysctl -w vm.drop_caches=3
+   clear
+   suspender
+   echo -ne "\n${rojo}ENTER ${amarillo}para VOLVER al ${verde}MENU!\e[0m"; read
    ;;
    20)
    clear
@@ -480,12 +494,17 @@ case "$x" in
    ;;
    22)
    clear
-   TOKEN
-   echo -ne "\n${rojo} ENTER ${amarillo}para VOLVER al ${verde}MENU!\e[0m"; read
+   crearlote
+   echo -ne "\n${rojo}ENTER ${amarillo}para VOLVER al ${verde}MENU!\e[0m"; read
    ;;
    23)
    clear
    checkuser-menu
+   ;;
+   24)
+   clear
+   pruebahoras
+   echo -ne "\n${rojo}ENTER ${amarillo}para VOLVER al ${verde}MENU!\e[0m"; read
    ;;
    0 | 00)
    echo -e "${rojo}C H A U U U U 🖐🏻🤚🏻✌🏻✌🏻👍🏻👍🏻...\e[0m"

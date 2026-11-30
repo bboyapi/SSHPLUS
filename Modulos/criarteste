@@ -393,7 +393,7 @@ ${bar2}"
 read -p "$(echo -e "${blanco}seleccione [0-7]:${cierre}")" selection
 [[ $selection =~ ^0[0-9]$ ]] && selection=${selection#0}
 case "$selection" in
-	1)crear ;;
+	1)TOKEN; echo -ne "\n\033[1;33mENTER para volver...\033[0m"; read -r ;;
 	2)eliminar ;;
   3)editar ;;
   4)lista;;

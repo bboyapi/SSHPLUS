@@ -1,0 +1,78 @@
+#!/bin/bash
+# BBR (optimizacion de red) y Fail2ban (proteccion SSH) - SSHPlus bboyapi
+R='\033[1;31m'; C='\033[1;36m'; W='\033[1;37m'; Y='\033[1;33m'; G='\033[1;32m'; F='\033[0m'
+op() { echo -e "${R}[${C}$1${R}] ${Y}• ${W}$2${F}"; }
+SYSCTL=/etc/sysctl.d/99-sshplus-bbr.conf
+JAIL=/etc/fail2ban/jail.d/sshplus.local
+
+bbr_on() { [[ $(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null) == bbr ]]; }
+f2b_on() { systemctl is-active --quiet fail2ban 2>/dev/null; }
+
+bbr_toggle() {
+	if bbr_on; then
+		rm -f "$SYSCTL"
+		sysctl -w net.core.default_qdisc=fq_codel net.ipv4.tcp_congestion_control=cubic >/dev/null
+		echo -e "${G}✔ BBR desactivado (vuelve a cubic).${F}"
+	else
+		modprobe tcp_bbr 2>/dev/null
+		if ! grep -qw bbr /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null; then
+			echo -e "${R}El kernel de este VPS no soporta BBR (algunos VPS OpenVZ/LXC).${F}"; return
+		fi
+		printf 'net.core.default_qdisc=fq\nnet.ipv4.tcp_congestion_control=bbr\n' >"$SYSCTL"
+		sysctl -p "$SYSCTL" >/dev/null
+		bbr_on && echo -e "${G}✔ BBR activado.${F}" || echo -e "${R}No se pudo activar BBR.${F}"
+	fi
+}
+
+f2b_toggle() {
+	if f2b_on; then
+		systemctl disable --now fail2ban >/dev/null 2>&1
+		echo -e "${G}✔ Fail2ban desactivado.${F}"
+		return
+	fi
+	command -v fail2ban-server >/dev/null || {
+		echo -e "${Y}Instalando fail2ban...${F}"
+		DEBIAN_FRONTEND=noninteractive apt-get install -y fail2ban python3-systemd >/dev/null 2>&1
+	}
+	command -v fail2ban-server >/dev/null || { echo -e "${R}No se pudo instalar fail2ban.${F}"; return; }
+	local ports
+	ports=$(grep -E '^Port ' /etc/ssh/sshd_config | awk '{print $2}' | paste -sd, -)
+	mkdir -p /etc/fail2ban/jail.d
+	# Solo protege el acceso a root/SSH por contraseña equivocada.
+	# 10 intentos fallidos en 10 min = bloqueo de 1 hora.
+	cat >"$JAIL" <<JEOF
+[sshd]
+enabled = true
+port = ${ports:-22}
+backend = systemd
+maxretry = 10
+findtime = 10m
+bantime = 1h
+ignoreip = 127.0.0.1/8 ::1
+JEOF
+	systemctl enable --now fail2ban >/dev/null 2>&1
+	systemctl restart fail2ban >/dev/null 2>&1
+	f2b_on && echo -e "${G}✔ Fail2ban activo: 10 intentos fallidos = 1 hora bloqueado.${F}" || echo -e "${R}Fail2ban no arrancó: journalctl -u fail2ban -n 20${F}"
+}
+
+while true; do
+	clear
+	echo -e "\E[44;1;37m         OPTIMIZACION Y SEGURIDAD          \E[0m\n"
+	bbr_on && b="${G}◉" || b="${R}○"
+	f2b_on && f="${G}◉" || f="${R}○"
+	op 01 "BBR (MEJORA VELOCIDAD TCP) $b"
+	op 02 "FAIL2BAN (PROTEGE SSH) $f"
+	op 03 "VER IPs BLOQUEADAS"
+	op 04 "DESBLOQUEAR UNA IP"
+	op 00 "VOLVER"
+	echo -ne "\n${G}Opción: ${W}"; read -r x
+	case ${x#0} in
+		1) bbr_toggle; sleep 3 ;;
+		2) f2b_toggle; sleep 3 ;;
+		3) f2b_on && fail2ban-client status sshd || echo -e "${R}Fail2ban no está activo.${F}"; echo -ne "\n${Y}ENTER...${F}"; read -r ;;
+		4) echo -ne "${G}IP a desbloquear: ${W}"; read -r ip
+			fail2ban-client set sshd unbanip "$ip" >/dev/null 2>&1 && echo -e "${G}✔ Desbloqueada.${F}" || echo -e "${R}No estaba bloqueada.${F}"; sleep 2 ;;
+		0 | "") break ;;
+		*) echo -e "${R}Opción inválida${F}"; sleep 1 ;;
+	esac
+done

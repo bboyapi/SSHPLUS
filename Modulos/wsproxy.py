@@ -1,18 +1,23 @@
-#!/usr/bin/python3
-import socket, threading, select, sys, getopt, time
+#!/usr/bin/env python3
+# encoding: utf-8
+# Proxy Websocket - SSHPlus (Python 3)
+import socket, threading, select, sys, time
 
-# Listen
+# Uso: python3 wsproxy.py <puerto>
 LISTENING_ADDR = '0.0.0.0'
-LISTENING_PORT = 80  # Default port 8098
+try:
+    LISTENING_PORT = int(sys.argv[1])
+except (IndexError, ValueError):
+    LISTENING_PORT = 80
 
-# Pass
 PASS = ''
-
-# CONST
 BUFLEN = 4096 * 4
 TIMEOUT = 60
+MSG = ''
+COR = '<font color="null">'
+FTAG = '</font>'
 DEFAULT_HOST = '127.0.0.1:22'
-RESPONSE = 'HTTP/1.1 101 VPS Premium\r\n\r\nContent-Length: 104857600000\r\n\r\n'
+RESPONSE = "HTTP/1.1 101 " + str(COR) + str(MSG) + str(FTAG) + "\r\n\r\n"
 
 class Server(threading.Thread):
     def __init__(self, host, port):
@@ -220,45 +225,19 @@ class ConnectionHandler(threading.Thread):
                 break
 
 
-def print_usage():
-    print('Usage: proxy.py -p <port>')
-    print('       proxy.py -b <bindAddr> -p <port>')
-    print('       proxy.py -b 0.0.0.0 -p 80')
 
-def parse_args(argv):
-    global LISTENING_ADDR
-    global LISTENING_PORT
-    
-    try:
-        opts, args = getopt.getopt(argv,"hb:p:",["bind=","port="])
-    except getopt.GetoptError:
-        print_usage()
-        sys.exit(2)
-    for opt, arg in opts:
-        if opt == '-h':
-            print_usage()
-            sys.exit()
-        elif opt in ("-b", "--bind"):
-            LISTENING_ADDR = arg
-        elif opt in ("-p", "--port"):
-            LISTENING_PORT = int(arg)
-
-
-def main(host=LISTENING_ADDR, port=LISTENING_PORT):
-    print("\n:-------AGN Websocket Proxy by Khaled AGN-------:\n")
-    print("Listening addr: " + LISTENING_ADDR)
-    print("Listening port: " + str(LISTENING_PORT) + "\n")
-    print(":-------------------------:\n")
+def main():
+    print("Escuchando en " + LISTENING_ADDR + ":" + str(LISTENING_PORT) + " -> " + DEFAULT_HOST)
     server = Server(LISTENING_ADDR, LISTENING_PORT)
     server.start()
     while True:
         try:
             time.sleep(2)
         except KeyboardInterrupt:
-            print('Stopping...')
+            print('Deteniendo...')
             server.close()
             break
 
+
 if __name__ == '__main__':
-    parse_args(sys.argv[1:])
     main()

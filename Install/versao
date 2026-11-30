@@ -1,11 +1,15 @@
-VERSAO: 53
+VERSAO: 54
 
-Menus ordenados y alineados
-Usuario normal con contraseña a eleccion
-Nueva opcion 23: CHECKUSER
-Nueva opcion 22: USUARIO TOKEN
-Correccion de errores y seguridad
-Sin rastreadores ni descargas de Dropbox
+Nuevo: Suspender / reactivar usuario (opcion 19)
+Nuevo: Crear usuarios en lote (opcion 22)
+Nuevo: Usuario de prueba por horas (opcion 24)
+Nuevo: Aviso de usuarios que vencen en 3 dias
+Nuevo: Backup automatico a Telegram (Menu 2 - 27)
+Nuevo: BBR y Fail2ban (Menu 2 - 32)
+UDP Custom y WS-EPRO desde el repo propio
+Proxys Socks/Websocket arreglados (Python 3)
+Menu Token unificado
+Quitado: Limpiar RAM, Squid y SlowDNS JoaquinH2
 
 ultima edicion: 01-12-2026
 

@@ -1,0 +1,122 @@
+#!/bin/bash
+# MENU UDP (udp-custom) - SSHPlus bboyapi
+# Un solo instalador, con el binario guardado en el repo propio.
+# udp-custom autentica con los mismos usuarios/contraseñas SSH del VPS.
+
+REPO_RAW="https://raw.githubusercontent.com/bboyapi/SSHPLUS/main"
+DIR=/root/udp
+UNIT=/etc/systemd/system/udp-custom.service
+
+R='\033[1;31m'; C='\033[1;36m'; W='\033[1;37m'; Y='\033[1;33m'; G='\033[1;32m'; F='\033[0m'
+op() { echo -e "${R}[${C}$1${R}] ${Y}• ${W}$2${F}"; }
+pausa() { echo -ne "\n${Y}ENTER para volver...${F}"; read -r; }
+
+ip_publica() {
+	local ip; ip=$(cat /etc/IP 2>/dev/null)
+	[[ -z $ip ]] && ip=$(curl -s4 --max-time 5 https://ipv4.icanhazip.com)
+	echo "$ip"
+}
+
+puerto_actual() { grep -o '"listen": *":[0-9]*"' "$DIR/config.json" 2>/dev/null | grep -o '[0-9]*'; }
+excluidos() { grep -o -- '-exclude [0-9,]*' "$UNIT" 2>/dev/null | cut -d' ' -f2; }
+
+escribir_servicio() {
+	local excl=$1 extra=""
+	[[ -n $excl ]] && extra=" -exclude $excl"
+	cat >"$UNIT" <<EOF
+[Unit]
+Description=UDP Custom (SSHPlus)
+After=network.target
+
+[Service]
+User=root
+Type=simple
+WorkingDirectory=$DIR
+ExecStart=$DIR/udp-custom server$extra
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+	systemctl daemon-reload
+	systemctl enable udp-custom >/dev/null 2>&1
+	systemctl restart udp-custom
+}
+
+pedir_excluidos() {
+	local sug ex
+	# Puertos UDP en uso (badvpn, slowdns, etc.) que udp-custom no debe tomar
+	sug=$(ss -lunH 2>/dev/null | awk '{print $4}' | grep -oE '[0-9]+$' | sort -un | grep -vx "$(puerto_actual)" | paste -sd, -)
+	echo -e "${W}Puertos UDP en uso ahora: ${G}${sug:-ninguno}${F}" >&2
+	echo -ne "${G}Puertos a excluir separados por coma ${Y}(Enter = los de arriba)${G}: ${W}" >&2
+	read -r ex
+	ex=${ex:-$sug}
+	ex=$(echo "$ex" | tr -cd '0-9,' | sed 's/,,*/,/g; s/^,//; s/,$//')
+	echo "$ex"
+}
+
+instalar() {
+	[[ $(uname -m) != x86_64 ]] && { echo -e "${R}udp-custom solo funciona en procesadores x86_64 (amd64).${F}"; pausa; return; }
+	local excl
+	echo -e "${Y}Instalando udp-custom...${F}"
+	systemctl stop udp-custom >/dev/null 2>&1
+	mkdir -p "$DIR"
+	if ! wget -q -O "$DIR/udp-custom.tmp" "$REPO_RAW/Install/udp/udp-custom" || [[ ! -s $DIR/udp-custom.tmp ]]; then
+		rm -f "$DIR/udp-custom.tmp"; echo -e "${R}Error al descargar udp-custom.${F}"; pausa; return
+	fi
+	mv -f "$DIR/udp-custom.tmp" "$DIR/udp-custom"; chmod 755 "$DIR/udp-custom"
+	[[ -f $DIR/config.json ]] || wget -q -O "$DIR/config.json" "$REPO_RAW/Install/udp/config.json"
+	excl=$(pedir_excluidos)
+	escribir_servicio "$excl"
+	sleep 2
+	if systemctl is-active --quiet udp-custom; then
+		echo -e "\n${G}✔ UDP Custom activo${F}"
+		echo -e "${W}En la app (HTTP Custom): ${C}$(ip_publica):1-65535@usuario:contraseña${F}"
+		[[ -n $excl ]] && echo -e "${W}Puertos excluidos: ${G}$excl${F}"
+	else
+		echo -e "\n${R}No arrancó. Revisa: journalctl -u udp-custom -n 30${F}"
+	fi
+	pausa
+}
+
+cambiar_excluidos() {
+	[[ -x $DIR/udp-custom ]] || { echo -e "${R}UDP Custom no está instalado.${F}"; pausa; return; }
+	echo -e "${W}Excluidos actuales: ${G}$(excluidos)${F}"
+	escribir_servicio "$(pedir_excluidos)"
+	echo -e "${G}✔ Guardado y reiniciado.${F}"; pausa
+}
+
+desinstalar() {
+	echo -ne "${R}¿Desinstalar UDP Custom? [s/N]: ${W}"; read -r r
+	[[ $r =~ ^[SsYy]$ ]] || return
+	systemctl stop udp-custom >/dev/null 2>&1
+	systemctl disable udp-custom >/dev/null 2>&1
+	rm -f "$UNIT"; rm -rf "$DIR"; systemctl daemon-reload
+	echo -e "${G}✔ Desinstalado.${F}"; pausa
+}
+
+while true; do
+	clear
+	echo -e "\E[44;1;37m            MENU UDP CUSTOM             \E[0m\n"
+	if [[ -x $DIR/udp-custom ]]; then
+		systemctl is-active --quiet udp-custom && est="${G}ACTIVO" || est="${R}DETENIDO"
+		echo -e "${W}Estado: $est${F}   ${W}Excluidos: ${G}$(excluidos)${F}\n"
+	else
+		echo -e "${W}Estado: ${R}NO INSTALADO${F}\n"
+	fi
+	op 01 "INSTALAR / REINSTALAR UDP CUSTOM"
+	op 02 "CAMBIAR PUERTOS EXCLUIDOS"
+	op 03 "REINICIAR SERVICIO"
+	op 04 "DESINSTALAR"
+	op 00 "VOLVER"
+	echo -ne "\n${G}Opción: ${W}"; read -r x
+	case ${x#0} in
+		1) instalar ;;
+		2) cambiar_excluidos ;;
+		3) systemctl restart udp-custom 2>/dev/null && echo -e "${G}✔ Reiniciado${F}" || echo -e "${R}No está instalado${F}"; sleep 2 ;;
+		4) desinstalar ;;
+		0 | "") break ;;
+		*) echo -e "${R}Opción inválida${F}"; sleep 1 ;;
+	esac
+done

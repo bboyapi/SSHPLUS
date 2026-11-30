@@ -1,0 +1,52 @@
+#!/bin/bash
+# Usuario de prueba por horas: se borra solo al terminar el tiempo (SSHPlus bboyapi)
+R='\033[1;31m'; C='\033[1;36m'; W='\033[1;37m'; Y='\033[1;33m'; G='\033[1;32m'; F='\033[0m'
+DB=/etc/SSHPlus/pruebas.db
+err() { echo -e "\n${R}$1${F}\n"; exit 1; }
+
+# Llamado por cron: borra las pruebas vencidas
+if [[ $1 == --limpiar ]]; then
+	[[ -f $DB ]] || exit 0
+	ahora=$(date +%s)
+	while read -r u fin; do
+		[[ -n $u && $fin =~ ^[0-9]+$ ]] || continue
+		if ((fin <= ahora)); then
+			pkill -u "$u" >/dev/null 2>&1
+			userdel --force "$u" >/dev/null 2>&1
+			rm -f "/etc/SSHPlus/senha/$u"
+			sed -i "/^$u /d" /root/usuarios.db "$DB"
+		fi
+	done < <(cat "$DB")
+	exit 0
+fi
+
+clear
+echo -e "\E[44;1;37m          USUARIO DE PRUEBA POR HORAS        \E[0m\n"
+echo -ne "${G}Nombre ${Y}(Enter = automático)${G}: ${W}"; read -r user
+[[ -z $user ]] && user="prueba$(tr -dc '0-9' </dev/urandom | head -c 4)"
+[[ $user =~ ^[a-zA-Z][a-zA-Z0-9_]{2,31}$ ]] || err "Nombre inválido."
+id "$user" >/dev/null 2>&1 && err "Ese usuario ya existe."
+echo -ne "${G}Contraseña ${Y}(Enter = automática)${G}: ${W}"; read -r pass
+[[ -z $pass ]] && pass=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 6)
+[[ ${#pass} -lt 4 || $pass =~ [[:space:]:] ]] && err "Contraseña inválida (mínimo 4, sin espacios ni ':')."
+echo -ne "${G}Horas de prueba ${Y}(1-72)${G}: ${W}"; read -r horas
+[[ $horas =~ ^[0-9]+$ ]] && ((horas >= 1 && horas <= 72)) || err "Horas inválidas."
+echo -ne "${G}Límite de conexiones ${Y}[1]${G}: ${W}"; read -r lim; lim=${lim:-1}
+[[ $lim =~ ^[0-9]+$ ]] || err "Límite inválido."
+
+fin=$(($(date +%s) + horas * 3600))
+useradd -e "$(date -d "@$((fin + 86400))" +%Y-%m-%d)" -M -s /bin/false "$user" >/dev/null 2>&1 || err "No se pudo crear el usuario."
+echo "$user:$pass" | chpasswd
+mkdir -p /etc/SSHPlus/senha
+echo "$pass" >"/etc/SSHPlus/senha/$user"
+echo "$user $lim" >>/root/usuarios.db
+echo "$user $fin" >>"$DB"
+# Revisión cada 5 minutos (se agrega una sola vez)
+crontab -l 2>/dev/null | grep -q "pruebahoras --limpiar" || \
+	(crontab -l 2>/dev/null; echo "*/5 * * * * /bin/pruebahoras --limpiar >/dev/null 2>&1") | crontab -
+
+echo -e "\n${G}✔ Prueba creada${F}"
+echo -e "${W}Usuario:    ${C}$user${F}"
+echo -e "${W}Contraseña: ${C}$pass${F}"
+echo -e "${W}Límite:     ${C}$lim${F}"
+echo -e "${W}Se borra:   ${C}$(date -d "@$fin" '+%d/%m/%Y %H:%M')${W} (en $horas h)${F}"
