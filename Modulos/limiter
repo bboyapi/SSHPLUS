@@ -1,0 +1,46 @@
+#!/bin/bash
+#====================================================
+#	SCRIPT: LIMITER SSHPLUS MANAGER (optimizado)
+#	Original: CRAZY_VPN - revisado para bboyapi/SSHPLUS
+#====================================================
+database="/root/usuarios.db"
+log="/root/banido"
+
+fun_multilogin() {
+	local date user limit conssh ovp extra pid
+	date=$(date '+%d-%m-%Y HORARIO: %H:%M:%S')
+	declare -A lim=()
+	# Carga los limites una sola vez por ciclo
+	[[ -f $database ]] && while read -r u l _; do
+		[[ -n $u && $l =~ ^[0-9]+$ ]] && lim[$u]=$l
+	done <"$database"
+	# Conexiones sshd por usuario en una sola pasada de ps
+	declare -A cnt=()
+	while read -r u c; do
+		[[ -n $u ]] && cnt[$u]=$((${cnt[$u]:-0} + 1))
+	done < <(ps -eo user:32=,comm= | awk '$2=="sshd"{print $1, $2}')
+
+	while read -r user; do
+		limit=${lim[$user]:-1}
+		conssh=${cnt[$user]:-0}
+		if ((conssh > limit)); then
+			pkill -u "$user"
+			printf 'ULTRAPASSOU O LIMITE\nNOME: %s DATA: %s\n__________________________________\n' "$user" "$date" >>"$log"
+		fi
+		if [[ -e /etc/openvpn/openvpn-status.log ]]; then
+			ovp=$(grep -c ",$user," /etc/openvpn/openvpn-status.log)
+			if ((ovp > limit)); then
+				extra=$((ovp - limit))
+				for pid in $(grep ",$user," /etc/openvpn/openvpn-status.log | cut -d, -f3 | head -n "$extra"); do
+					printf 'kill %s\nexit\n' "$pid" | timeout 3 telnet localhost 7505 >/dev/null 2>&1
+				done
+				printf 'ULTRAPASSOU O LIMITE (OVPN)\nNOME: %s DATA: %s\n__________________________________\n' "$user" "$date" >>"$log"
+			fi
+		fi
+	done < <(awk -F: '$3 >= 1000 && $1 != "nobody" {print $1}' /etc/passwd)
+}
+
+while true; do
+	fun_multilogin >/dev/null 2>&1
+	sleep 15
+done

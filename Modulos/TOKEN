@@ -1,0 +1,89 @@
+#!/bin/bash
+#==============================================
+#  Crear usuario TOKEN (opcion directa del menu)
+#  - Todos los tokens usan la misma contrasena (/etc/token/.passw),
+#    igual que el MENU TOKEN y que el panel web.
+#  - Anota el limite de conexiones en /root/usuarios.db (asi el
+#    limitador del SSHPlus tambien controla los tokens).
+#  - Queda en la lista del MENU TOKEN (/etc/token/BD y .clientes).
+#==============================================
+cor1='\033[41;1;37m'
+scor='\033[0m'
+verde='\033[1;32m'
+blanco='\033[1;37m'
+amarillo='\033[1;33m'
+
+[[ ! -e /usr/lib/sshplus ]] && exit 0
+
+dir_token=/etc/token
+file_token=$dir_token/BD
+file_pass=$dir_token/.passw
+file_client=$dir_token/.clientes
+mkdir -p "$dir_token" /etc/SSHPlus/senha
+touch "$file_token" "$file_client" "$file_pass" /root/usuarios.db
+chmod 755 "$file_token" "$file_client"
+chmod 600 "$file_pass"
+
+error() { echo -e "\n${cor1} $* ${scor}\n"; exit 1; }
+
+tput setaf 7; tput setab 4; tput bold; printf '%30s%s%-15s\n' "CREAR USUARIO TOKEN"; tput sgr0
+echo ""
+
+# Contrasena unica de los tokens (se define una sola vez)
+token_pass="$(head -1 "$file_pass" 2>/dev/null | tr -d '\r\n')"
+if [[ -z "$token_pass" ]]; then
+    echo -e "${amarillo} Todavia no hay contrasena para los tokens.${scor}"
+    echo -e "${amarillo} Es la que tiene configurada tu app (la misma para todos).${scor}"
+    echo -ne "${verde} CONTRASENA DE LOS TOKENS:${blanco} "; read -r token_pass
+    [[ -z "$token_pass" ]] && error "La contrasena no puede quedar vacia!"
+    [[ "$token_pass" =~ [[:space:]:] ]] && error "La contrasena no puede tener espacios ni ':'"
+    echo "$token_pass" > "$file_pass"
+    echo -e "${verde} Contrasena guardada en $file_pass${scor}\n"
+fi
+
+echo -ne "${verde} NOMBRE DEL CLIENTE:${blanco} "; read -r cliente
+[[ -z "$cliente" ]] && error "Escribe el nombre del cliente!"
+cliente="${cliente// /_}"
+[[ ${#cliente} -gt 40 ]] && error "Nombre muy largo (maximo 40 caracteres)"
+[[ "$cliente" =~ [:,] ]] && error "El nombre no puede tener ':' ni ','"
+
+echo -ne "${verde} TOKEN (Enter = generar uno):${blanco} "; read -r token
+if [[ -z "$token" ]]; then
+    token="$(tr -dc 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789' < /dev/urandom | head -c 10)"
+    echo -e "${verde} Token generado:${blanco} $token"
+fi
+[[ "$token" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{2,31}$ ]] || error "Token invalido: 3 a 32 caracteres (letras, numeros, . _ -)"
+id "$token" &>/dev/null && error "El TOKEN '$token' ya existe en este servidor, usa otro."
+
+echo -ne "${verde} DIAS PARA EXPIRAR:${blanco} "; read -r dias
+[[ "$dias" =~ ^[0-9]+$ && "$dias" -ge 1 ]] || error "Numero de dias invalido!"
+
+echo -ne "${verde} LIMITE DE CONEXIONES:${blanco} "; read -r limite
+[[ "$limite" =~ ^[0-9]+$ && "$limite" -ge 1 ]] || error "Limite de conexiones invalido!"
+
+final=$(date "+%Y-%m-%d" -d "+$dias days")
+gui=$(date "+%d/%m/%Y" -d "+$dias days")
+
+useradd -e "$final" -M -s /bin/false -c "token,$cliente" "$token" >/dev/null 2>&1 \
+    || error "No se pudo crear el usuario del token"
+echo "$token:$token_pass" | chpasswd
+
+# Registros del SSHPlus: limitador, info de usuarios y lista del MENU TOKEN
+grep -v "^$token[[:space:]]" /root/usuarios.db > /tmp/.tokdb 2>/dev/null; cat /tmp/.tokdb > /root/usuarios.db; rm -f /tmp/.tokdb
+echo "$token $limite" >> /root/usuarios.db
+echo "$token_pass" > /etc/SSHPlus/senha/$token
+grep -qx "$token" "$file_token" || echo "$token" >> "$file_token"
+echo -e "$cliente  $token  $(date +%d/%m/%Y)     $(date +%H:%M)" >> "$file_client"
+
+IP=$(cat /etc/IP 2>/dev/null)
+[[ -z "$IP" ]] && IP=$(wget -4qO- http://ipinfo.io/ip 2>/dev/null)
+
+clear
+echo -e "\E[44;1;37m  TOKEN CREADO 🇦🇷⭐⭐⭐🌍 !    \E[0m"
+echo -e "\n Cliente: $cliente"
+echo -e " Limite: $limite   Expira en: $gui"
+echo -e "\n  TOKEN 👇🏻🌜"
+echo -e "\n $token"
+echo -e "\n  CONTRASENA 👇🏻🌛"
+echo -e "\n $token_pass"
+[[ -n "$IP" ]] && echo -e "\n  IP/HOST: $IP"

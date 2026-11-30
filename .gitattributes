@@ -1,0 +1,12 @@
+# Los scripts deben quedar con saltos de linea Unix (LF) aunque se suban desde Windows
+* text=auto eol=lf
+*.tgz binary
+*.gz binary
+*.zip binary
+*.pem -text
+*.key -text
+*.pub -text
+Install/badvpn-udpgw binary
+Install/jq-linux64 binary
+Slowdns/dns binary
+Slowdns/dns-server binary

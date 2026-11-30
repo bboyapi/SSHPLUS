@@ -1,0 +1,8 @@
+# Nunca subir tokens, respaldos ni archivos locales
+.env
+*.log
+*.bak
+*.swp
+.bash_history
+usuarios.db
+backup*/

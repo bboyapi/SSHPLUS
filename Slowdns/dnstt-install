@@ -1,0 +1,1 @@
+rm -rf install; wget https://raw.githubusercontent.com/bboyapi/SSHPLUS/main/Slowdns/install; chmod +x install; ./install
