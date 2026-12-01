@@ -1,5 +1,6 @@
-VERSAO: 57
+VERSAO: 58
 
+Contacto cambiado a @bboyapi
 Menu 2 renumerado: se quitaron Agregar/Quitar Host (eran de Squid)
 Actualizar script ahora es la opcion 28 del Menu 2
 Nuevo: VIGIA anti-abuso (Menu 2 - 33)

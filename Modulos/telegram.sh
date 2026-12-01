@@ -221,8 +221,8 @@ fi
 
 # Configuración de soporte
 mostrar_titulo "📞 CONFIGURACIÓN DE SOPORTE"
-read -p "👤 Usuario de soporte en Telegram [@superc4mpeon]: " SOPORTE_USER
-SOPORTE_USER=${SOPORTE_USER:-@superc4mpeon}
+read -p "👤 Usuario de soporte en Telegram [@bboyapi]: " SOPORTE_USER
+SOPORTE_USER=${SOPORTE_USER:-@bboyapi}
 
 # Instalar dependencias
 mostrar_titulo "📦 INSTALANDO DEPENDENCIAS DEL SISTEMA"
@@ -740,7 +740,7 @@ async def create_test_user(update: Update, context: ContextTypes.DEFAULT_TYPE):
             
     except Exception as e:
         logger.error(f"❌ Error en create_test_user: {e}")
-        mensaje_error = f"❌ Error. Contacta a {CONFIG.get('SOPORTE_USER', '@superc4mpeon')}"
+        mensaje_error = f"❌ Error. Contacta a {CONFIG.get('SOPORTE_USER', '@bboyapi')}"
         keyboard = [
             [InlineKeyboardButton("📞 CONTACTAR SOPORTE", url=f"https://t.me/{CONFIG.get('SOPORTE_USER', 'superc4mpeon').replace('@', '')}")],
             [InlineKeyboardButton("🔙 VOLVER", callback_data='test_gratis')]
@@ -886,7 +886,7 @@ async def premium_server(update: Update, context: ContextTypes.DEFAULT_TYPE):
 🔄 Verificación automática cada 2 minutos
 ✅ Credenciales automáticas al aprobarse
 
-💬 Problemas: {CONFIG.get('SOPORTE_USER', '@superc4mpeon')}"""
+💬 Problemas: {CONFIG.get('SOPORTE_USER', '@bboyapi')}"""
             
             keyboard = [
                 [InlineKeyboardButton("🔗 PAGAR AHORA", url=link_pago)],
@@ -1061,7 +1061,7 @@ async def descargar_app(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception as e:
             mensaje = f"❌ Error enviando APK: {e}"
     else:
-        mensaje = f"❌ No se encontró archivo APK. Contacta a {CONFIG.get('SOPORTE_USER', '@superc4mpeon')}"
+        mensaje = f"❌ No se encontró archivo APK. Contacta a {CONFIG.get('SOPORTE_USER', '@bboyapi')}"
     
     keyboard = [
         [InlineKeyboardButton("📞 CONTACTAR SOPORTE", url=f"https://t.me/{CONFIG.get('SOPORTE_USER', 'superc4mpeon').replace('@', '')}")],

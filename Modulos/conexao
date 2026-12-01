@@ -1,6 +1,6 @@
 #!/bin/bash
 #====================================================
-#	@vps10
+#	@bboyapi
 #====================================================
 # Definir colores y efectos
 verde="\e[1;32m"  # Cian bold
@@ -1414,7 +1414,7 @@ unzip ddos.zip
 		while true $x != "ok"; do
 			[[ ! -e '/home/sshplus' ]] && exit 0
 			clear
-			echo -e "\E[44;1;37m            SSHPLUS 🇦🇷 @diegovip7               ${fin}\n"
+			echo -e "\E[44;1;37m            SSHPLUS 🇦🇷 @bboyapi               ${fin}\n"
 			echo -e "${verde}SERVICIO: ${amarillo}OPENSSH ${verde}PUERTO: ${blanco}$(grep 'Port' /etc/ssh/sshd_config | cut -d' ' -f2 | grep -v 'no' | xargs)" && sts6="${verde}◉ "
 			[[ "$(netstat -tlpn | grep 'ws-epro' | wc -l)" != '0' ]] && {
 				echo -e "${verde}SERVICIO: ${amarillo}WS-EPRO: ${verde}PUERTO: ${blanco}$(netstat -nplt | grep 'ws-epro' | awk {'print $4'} | cut -d: -f2 | xargs)"
