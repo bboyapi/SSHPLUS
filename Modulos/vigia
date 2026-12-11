@@ -5,6 +5,7 @@
 #  Uso:       vigia           -> menú
 #             vigia --auto    -> revisión automática (la usa el cron)
 #             vigia --trafico -> control de tráfico diario (la usa el cron, cada minuto)
+#             vigia --activar | --desactivar | --bloquear USER [motivo] | --desbloquear USER  (panel web)
 # ==========================================================
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
@@ -740,5 +741,20 @@ case "$1" in
     # una sola pasada a la vez (si hay otra corriendo, espera hasta 50 s y se rinde)
     exec 8>"$CONF_DIR/vigia.lock"; flock -w 50 8 || exit 0
     if [[ $1 == --auto ]]; then modo_auto; else modo_trafico; fi ;;
+  # Opciones para el panel web (Painel Web Pro), sin menú
+  --activar)
+    asegurar_reglas; guardar_reglas; escribir_cron; echo ok ;;
+  --desactivar)
+    rm -f "$CRON"; echo ok ;;
+  --desbloquear)
+    if [[ -n $2 ]] && bloqueado "$2"; then
+      desbloquear "$2"
+      echo "$(date '+%F %H:%M') | $2 | DESBLOQUEADO desde el panel web" >> "$ALERTAS"
+    fi
+    echo ok ;;
+  --bloquear)
+    if [[ -n $2 ]] && bloquear "$2" "${3:-panel web}"; then
+      echo "$(date '+%F %H:%M') | $2 | BLOQUEADO desde el panel web" >> "$ALERTAS"; echo ok
+    else echo "usuario inexistente"; exit 1; fi ;;
   *) asegurar_reglas; guardar_reglas; menu ;;
 esac

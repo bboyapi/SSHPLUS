@@ -1,5 +1,6 @@
-VERSAO: 58
+VERSAO: 59
 
+VIGIA: nuevas opciones --activar --desactivar --bloquear --desbloquear (para el panel web)
 Contacto cambiado a @bboyapi
 Menu 2 renumerado: se quitaron Agregar/Quitar Host (eran de Squid)
 Actualizar script ahora es la opcion 28 del Menu 2
@@ -17,6 +18,6 @@ Proxys Socks/Websocket arreglados (Python 3)
 Menu Token unificado
 Quitado: Limpiar RAM, Squid y SlowDNS JoaquinH2
 
-ultima edicion: 01-12-2026
+ultima edicion: 11-12-2026
 
 --[bboyapi/SSHPLUS]--
