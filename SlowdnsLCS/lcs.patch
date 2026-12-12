@@ -1,0 +1,83 @@
+diff --git a/dnstt-server/main.go b/dnstt-server/main.go
+index a0146a6..5940cfd 100644
+--- a/dnstt-server/main.go
++++ b/dnstt-server/main.go
+@@ -278,6 +278,12 @@ func acceptStreams(conn *kcp.UDPSession, privkey []byte, upstream string) error
+ 
+ // acceptSessions listens for incoming KCP connections and passes them to
+ // acceptStreams.
++// LCS tuning (server-side only, wire-compatible with any dnstt/SlowDNS client).
++var (
++	kcpFast = true
++	sockBuf = 8 * 1024 * 1024
++)
++
+ func acceptSessions(ln *kcp.Listener, privkey []byte, mtu int, upstream string) error {
+ 	for {
+ 		conn, err := ln.AcceptKCP()
+@@ -293,12 +299,21 @@ func acceptSessions(ln *kcp.Listener, privkey []byte, mtu int, upstream string)
+ 		conn.SetStreamMode(true)
+ 		// Disable the dynamic congestion window (limit only by the
+ 		// maximum of local and remote static windows).
+-		conn.SetNoDelay(
+-			0, // default nodelay
+-			0, // default interval
+-			0, // default resend
+-			1, // nc=1 => congestion window off
+-		)
++		if kcpFast {
++			conn.SetNoDelay(
++				1,  // nodelay on: retransmission timeout grows slower
++				20, // internal update interval 20 ms (default 100)
++				2,  // fast resend after 2 duplicate ACKs
++				1,  // nc=1 => congestion window off
++			)
++		} else {
++			conn.SetNoDelay(
++				0, // default nodelay
++				0, // default interval
++				0, // default resend
++				1, // nc=1 => congestion window off
++			)
++		}
+ 		conn.SetWindowSize(turbotunnel.QueueSize/2, turbotunnel.QueueSize/2)
+ 		if rc := conn.SetMtu(mtu); !rc {
+ 			panic(rc)
+@@ -854,6 +869,8 @@ func main() {
+ 	var privkeyString string
+ 	var pubkeyFilename string
+ 	var udpAddr string
++	flag.BoolVar(&kcpFast, "fast", true, "LCS: KCP turbo mode (faster retransmits and flushes); -fast=false = original dnstt behavior")
++	flag.IntVar(&sockBuf, "sockbuf", 8*1024*1024, "LCS: UDP socket read/write buffer in bytes (0 = system default)")
+ 
+ 	flag.Usage = func() {
+ 		fmt.Fprintf(flag.CommandLine.Output(), `Usage:
+@@ -937,6 +954,15 @@ Example:
+ 			fmt.Fprintf(os.Stderr, "opening UDP listener: %v\n", err)
+ 			os.Exit(1)
+ 		}
++		if uc, ok := dnsConn.(*net.UDPConn); ok && sockBuf > 0 {
++			if err := uc.SetReadBuffer(sockBuf); err != nil {
++				log.Printf("warning: SetReadBuffer(%d): %v", sockBuf, err)
++			}
++			if err := uc.SetWriteBuffer(sockBuf); err != nil {
++				log.Printf("warning: SetWriteBuffer(%d): %v", sockBuf, err)
++			}
++		}
++		log.Printf("LCS dnstt-server: fast=%v sockbuf=%d mtu=%d", kcpFast, sockBuf, maxUDPPayload)
+ 
+ 		if pubkeyFilename != "" {
+ 			fmt.Fprintf(os.Stderr, "-pubkey-file may only be used with -gen-key\n")
+diff --git a/turbotunnel/consts.go b/turbotunnel/consts.go
+index 5684bf7..72fe1a1 100644
+--- a/turbotunnel/consts.go
++++ b/turbotunnel/consts.go
+@@ -8,7 +8,7 @@ import "errors"
+ 
+ // QueueSize is the size of send and receive queues in QueuePacketConn and
+ // RemoteMap.
+-const QueueSize = 128
++const QueueSize = 256 // LCS: 128 in upstream dnstt
+ 
+ var errClosedPacketConn = errors.New("operation on closed connection")
+ var errNotImplemented = errors.New("not implemented")

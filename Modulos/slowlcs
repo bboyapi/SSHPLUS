@@ -1,0 +1,502 @@
+#!/bin/bash
+# =============================================================================
+#  SLOWDNS LCS para SSHPlus (Menu Conexiones -> 08)
+#  dnstt oficial v1.20260501.0 + ajustes de velocidad del lado del servidor.
+#  Funciona con cualquier app con SlowDNS normal (NS + Pubkey):
+#  PDTunnel/DTunnel, HTTP Custom (modo comun), HTTP Injector, NetMod...
+#  - Escucha directo en UDP 53 con NOTRACK (o redireccion 53->5300 si el 53
+#    no se puede liberar).
+#  - Servicio systemd que se reinicia solo. No borra reglas del firewall.
+#  - Binarios en el repo bboyapi/SSHPLUS (SlowdnsLCS/), verificados con sha256.
+#  Uso: slowlcs            (menu)
+#       slowlcs datos | json | desinstalar
+# =============================================================================
+set -u
+
+DIR=/etc/slowdns-lcs
+ENV_FILE="$DIR/lcs.env"
+SVC=slowdns-lcs
+UNIT=/etc/systemd/system/slowdns-lcs.service
+REPO_RAW="https://raw.githubusercontent.com/bboyapi/SSHPLUS/main/SlowdnsLCS"
+# Si cambias los binarios del repo, actualiza estos sha256:
+SHA_amd64="2cea29c2a8df151e02a2578e33bf2436555d290af72b5af405c95c6361283819"
+SHA_arm64="11a9dd794d56b32fedb85cfa72d8adda3137ec02d899474098f7a5f5c776c07b"
+
+V='\033[1;32m'; A='\033[1;33m'; R='\033[1;31m'; C='\033[1;36m'; B='\033[1;37m'; F='\033[0m'
+DOM_RE='^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}$'
+
+msg()  { echo -e "$*"; }
+fallo(){ echo -e "\n${R}❌ $*${F}"; return 1; }
+pausa(){ echo ""; read -r -p "Enter para continuar..." _ || exit 0; }
+instalado(){ [ -f "$UNIT" ] && [ -f "$ENV_FILE" ]; }
+env_get() { grep -E "^$1=" "$ENV_FILE" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"'; }
+
+ip_publica() {
+    local ip
+    ip=$(curl -4 -s --max-time 6 https://ifconfig.me 2>/dev/null)
+    [[ "$ip" =~ ^[0-9.]+$ ]] || ip=$(curl -4 -s --max-time 6 https://api.ipify.org 2>/dev/null)
+    [[ "$ip" =~ ^[0-9.]+$ ]] || ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+    echo "$ip"
+}
+
+arch_bin() {
+    case "$(uname -m)" in
+        x86_64|amd64) echo amd64 ;;
+        aarch64|arm64) echo arm64 ;;
+        *) echo "" ;;
+    esac
+}
+
+# ---------------------------------------------------------------- datos
+mostrar_datos() {
+    instalado || { fallo "SLOWDNS LCS no está instalado."; return; }
+    local ns a ups pub ip modo fast mtu
+    ns=$(env_get LCS_NS); a=$(env_get LCS_A); ups=$(env_get LCS_UPSTREAM)
+    modo=$(env_get LCS_MODE); fast=$(env_get LCS_FAST); mtu=$(env_get LCS_MTU)
+    pub=$(cat "$DIR/server.pub" 2>/dev/null)
+    ip=$(ip_publica)
+    msg ""
+    msg "${V}✅ DATOS DE CONEXION SLOWDNS LCS${F}"
+    msg "──────────────────────────────"
+    systemctl is-active --quiet "$SVC" && msg "Estado:            ${V}ACTIVO${F}" || msg "Estado:            ${R}DETENIDO${F}"
+    msg "🌐 Nameserver (NS): ${V}$ns${F}"
+    msg "🔑 Pubkey:          ${V}$pub${F}"
+    msg "🖥️  Dominio A / IP:  ${V}${a}${F}  (IP: $ip)"
+    msg "🔌 Puerto:          53 UDP $( [ "$modo" = nat ] && echo '(redirigido al 5300)' || echo '(directo)')"
+    msg "🔁 Destino SSH:     $ups"
+    msg "⚡ Modo rápido:     $( [ "$fast" = true ] && echo 'sí' || echo 'no')   MTU: $mtu"
+    msg ""
+    msg "${A}📱 En la app (PDTunnel, HTTP Custom, etc.):${F}"
+    msg "   • Nameserver / NS:  $ns"
+    msg "   • Public key:       $pub"
+    msg "   • DNS (resolver):   8.8.8.8 o 1.1.1.1 (o el DNS de la operadora)"
+    msg "   • Usuario/contraseña: los del usuario SSH"
+    msg ""
+    msg "📌 En tu DNS (Cloudflare en nube GRIS / solo DNS):"
+    msg "   • Tipo A  : $a  →  $ip"
+    msg "   • Tipo NS : $ns  →  $a"
+}
+
+mostrar_json() {
+    if ! instalado; then echo '{"instalado":false}'; return; fi
+    local act=false
+    systemctl is-active --quiet "$SVC" && act=true
+    printf '{"instalado":true,"activo":%s,"ns":"%s","pubkey":"%s","dominio_a":"%s","ip":"%s","puerto":53,"modo":"%s","upstream":"%s","rapido":%s,"mtu":%s}\n' \
+        "$act" "$(env_get LCS_NS)" "$(cat "$DIR/server.pub" 2>/dev/null)" "$(env_get LCS_A)" "$(ip_publica)" \
+        "$(env_get LCS_MODE)" "$(env_get LCS_UPSTREAM)" "$(env_get LCS_FAST)" "$(env_get LCS_MTU)"
+}
+
+# ---------------------------------------------------------------- reglas
+# Script que el servicio usa al arrancar y al parar: agrega y quita SOLO sus reglas
+escribir_reglas() {
+    cat > "$DIR/reglas.sh" <<'REGLAS'
+#!/bin/bash
+# Reglas de firewall de SLOWDNS LCS (comentario: slowdns-lcs). No toca nada mas.
+ENV=/etc/slowdns-lcs/lcs.env
+MODO=$(grep -E '^LCS_MODE=' "$ENV" 2>/dev/null | cut -d= -f2 | tr -d '"')
+TAG=slowdns-lcs
+quitar() {
+    local t tab
+    for t in iptables ip6tables; do
+        command -v "$t" >/dev/null 2>&1 || continue
+        for tab in raw nat filter; do
+            "$t" -w 5 -t "$tab" -S 2>/dev/null | grep -- "--comment $TAG" | sed 's/^-A /-D /' | while read -r regla; do
+                eval "$t -w 5 -t $tab $regla" 2>/dev/null
+            done
+        done
+    done
+}
+poner() {
+    local t
+    for t in iptables ip6tables; do
+        command -v "$t" >/dev/null 2>&1 || continue
+        if [ "$MODO" = nat ]; then
+            "$t" -w 5 -I INPUT -p udp --dport 5300 -m comment --comment $TAG -j ACCEPT 2>/dev/null
+            "$t" -w 5 -t nat -I PREROUTING -p udp --dport 53 -m comment --comment $TAG -j REDIRECT --to-ports 5300 2>/dev/null
+        else
+            "$t" -w 5 -I INPUT -p udp --dport 53 -m comment --comment $TAG -j ACCEPT 2>/dev/null
+            # NOTRACK: el trafico de SlowDNS no pasa por la tabla de conexiones (mas rapido, no se llena)
+            "$t" -w 5 -t raw -I PREROUTING -p udp --dport 53 -m comment --comment $TAG -j CT --notrack 2>/dev/null ||
+                "$t" -w 5 -t raw -I PREROUTING -p udp --dport 53 -m comment --comment $TAG -j NOTRACK 2>/dev/null
+            "$t" -w 5 -t raw -I OUTPUT -p udp --sport 53 -m comment --comment $TAG -j CT --notrack 2>/dev/null ||
+                "$t" -w 5 -t raw -I OUTPUT -p udp --sport 53 -m comment --comment $TAG -j NOTRACK 2>/dev/null
+        fi
+    done
+}
+case "${1:-}" in
+    start) quitar; poner ;;
+    stop)  quitar ;;
+esac
+exit 0
+REGLAS
+    chmod 700 "$DIR/reglas.sh"
+}
+
+escribir_unit() {
+    cat > "$UNIT" <<UNITEOF
+[Unit]
+Description=SlowDNS LCS (dnstt)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=$ENV_FILE
+ExecStartPre=/bin/bash $DIR/reglas.sh start
+ExecStart=$DIR/dnstt-lcs -udp \${LCS_UDP} -privkey-file $DIR/server.key -fast=\${LCS_FAST} -mtu \${LCS_MTU} \${LCS_NS} \${LCS_UPSTREAM}
+ExecStopPost=-/bin/bash $DIR/reglas.sh stop
+Restart=always
+RestartSec=3
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target
+UNITEOF
+    systemctl daemon-reload
+}
+
+# Buffers de red para que el buffer UDP de 8 MB del servidor sea efectivo
+ajustar_buffers() {
+    local cur
+    cur=$(sysctl -n net.core.rmem_max 2>/dev/null || echo 0)
+    [ "${cur:-0}" -ge 16777216 ] && return 0
+    printf 'net.core.rmem_max = 16777216\nnet.core.wmem_max = 16777216\n' > /etc/sysctl.d/98-slowdns-lcs.conf
+    sysctl -q -p /etc/sysctl.d/98-slowdns-lcs.conf >/dev/null 2>&1
+}
+
+# ---------------------------------------------------------------- conflictos
+viejo_sshplus() {
+    pgrep -f 'dns-server' >/dev/null 2>&1 && return 0
+    iptables -t nat -S PREROUTING 2>/dev/null | grep -E -- "--dport 53 " | grep -vq -- "slowdns-lcs\|slowdns-epro" && return 0
+    return 1
+}
+
+quitar_viejo() {
+    msg "${C}Quitando el SlowDNS viejo de SSHPlus...${F}"
+    screen -ls 2>/dev/null | grep slowdns | cut -d. -f1 | awk '{print $1}' | xargs -r kill 2>/dev/null
+    pkill -f '/etc/slowdns/dns-server' 2>/dev/null; pkill -f 'SSHPlus/dns/dns-server' 2>/dev/null
+    local n
+    for n in 1 2 3 4 5; do
+        iptables -t nat -D PREROUTING -p udp --dport 53 -j REDIRECT --to-ports 5300 2>/dev/null || break
+    done
+    for n in 1 2 3 4 5; do
+        iptables -t nat -D PREROUTING -i "$(ip route show default 2>/dev/null | awk '{print $5; exit}')" -p udp --dport 53 -j REDIRECT --to-ports 5300 2>/dev/null || break
+    done
+    for n in 1 2 3 4 5; do
+        iptables -D INPUT -p udp --dport 5300 -j ACCEPT 2>/dev/null || break
+    done
+    if [ -f /etc/rc.local ] && grep -q 'slowdns\|--dport 53' /etc/rc.local; then
+        if [ -f /etc/rc.local.bkp ]; then mv -f /etc/rc.local.bkp /etc/rc.local
+        else sed -i '/--dport 53/d; /--dport 5300/d; /slowdns/d' /etc/rc.local; fi
+    fi
+    msg "${V}Listo.${F}"
+}
+
+conflictos() {
+    local hay=0
+    if systemctl is-active --quiet slowdns-epro 2>/dev/null; then
+        msg "${A}⚠️  Está activo SLOWDNS EPRO (opción 09). Desinstalalo desde su menú.${F}"; hay=1
+    fi
+    if systemctl is-active --quiet slowdns 2>/dev/null && [ -f /root/slowdns/slowdns.env ]; then
+        msg "${A}⚠️  Está activo SLOWDNS HC (opción 10). Desinstalalo desde su menú.${F}"; hay=1
+    fi
+    [ "$hay" = 1 ] && return 1
+    if viejo_sshplus; then
+        msg "${A}⚠️  Está funcionando el SlowDNS viejo de SSHPlus.${F}"
+        read -r -p "¿Quitarlo y reemplazarlo por SLOWDNS LCS? [s/n]: " r || return 1
+        [[ "$r" =~ ^[sS] ]] || return 1
+        quitar_viejo
+        viejo_sshplus && { msg "${A}Todavía queda una redirección del puerto 53. Revisá: iptables -t nat -S PREROUTING${F}"; return 1; }
+    fi
+    return 0
+}
+
+# Devuelve 0 si el 53 queda libre (modo directo) o 1 si hay que usar redireccion
+liberar_53() {
+    local occ r
+    occ=$(ss -H -uln 'sport = :53' 2>/dev/null)
+    [ -z "$occ" ] && return 0
+    msg "${A}El puerto 53 UDP está ocupado:${F}"
+    ss -ulnp 'sport = :53' 2>/dev/null | sed 's/^/   /'
+    msg ""
+    msg "Lo más rápido es liberarlo (se apaga el DNS local y el VPS resuelve con 1.1.1.1 y 8.8.8.8)."
+    msg "Si preferís no tocarlo, uso redirección 53 → 5300 (anda, pero un poco más lento)."
+    read -r -p "¿Liberar el puerto 53? [s/n]: " r || return 1
+    [[ "$r" =~ ^[sS] ]] || return 1
+    if systemctl list-unit-files 2>/dev/null | grep -q '^systemd-resolved'; then
+        systemctl disable --now systemd-resolved >/dev/null 2>&1
+    fi
+    local s
+    for s in dnsmasq named bind9 unbound pdns-recursor coredns; do
+        systemctl is-active --quiet "$s" 2>/dev/null && systemctl disable --now "$s" >/dev/null 2>&1
+    done
+    if [ -L /etc/resolv.conf ] || ! grep -qs '^nameserver' /etc/resolv.conf || grep -qs '^nameserver 127\.0\.0\.5' /etc/resolv.conf; then
+        rm -f /etc/resolv.conf
+        printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /etc/resolv.conf
+    fi
+    sleep 1
+    if [ -n "$(ss -H -uln 'sport = :53' 2>/dev/null)" ]; then
+        msg "${A}No se pudo liberar del todo; uso redirección 53 → 5300.${F}"; return 1
+    fi
+    msg "${V}Puerto 53 liberado.${F}"
+    return 0
+}
+
+# ---------------------------------------------------------------- instalar
+instalar() {
+    [ "$(id -u)" = 0 ] || { fallo "Ejecutalo como root."; return; }
+    command -v systemctl >/dev/null 2>&1 || { fallo "Hace falta systemd."; return; }
+    local arch; arch=$(arch_bin)
+    [ -n "$arch" ] || { fallo "Arquitectura no soportada: $(uname -m) (solo x86_64 y arm64)."; return; }
+    local c
+    for c in curl ss ip iptables sha256sum; do
+        command -v "$c" >/dev/null 2>&1 || apt-get install -y curl iproute2 iptables coreutils >/dev/null 2>&1
+        command -v "$c" >/dev/null 2>&1 || { fallo "Falta el comando $c."; return; }
+    done
+    if instalado; then msg "${A}SLOWDNS LCS ya está instalado.${F}"; mostrar_datos; return; fi
+
+    clear
+    msg "${C}────────── INSTALAR SLOWDNS LCS ──────────${F}"
+    msg "Funciona con cualquier app con SlowDNS (PDTunnel, HTTP Custom, Injector...)."
+    msg ""
+    conflictos || { fallo "No instalo para no romper lo que ya tenés."; return; }
+    msg "Necesitás tener en tu DNS (Cloudflare u otro, en nube GRIS / solo DNS):"
+    msg "   • Un registro A  apuntando a la IP de este VPS"
+    msg "   • Un registro NS apuntando a ese registro A"
+    msg ""
+    local a ns sshp r modo udp
+    read -r -p "🌐 1) Dominio con el registro A (ej: slow.tudominio.com): " a || return
+    a="${a// /}"; [[ "$a" =~ $DOM_RE ]] || { fallo "Dominio inválido: $a"; return; }
+    read -r -p "🌐 2) Dominio con el registro NS / Nameserver (ej: ns.tudominio.com): " ns || return
+    ns="${ns// /}"; [[ "$ns" =~ $DOM_RE ]] || { fallo "Dominio inválido: $ns"; return; }
+    [ "$a" != "$ns" ] || { fallo "El dominio A y el NS no pueden ser el mismo."; return; }
+    sshp=$(sshd -T 2>/dev/null | awk '/^port /{print $2; exit}'); [ -n "$sshp" ] || sshp=22
+    read -r -p "🔌 Puerto SSH del servidor [$sshp]: " r || return
+    [ -n "${r:-}" ] && sshp="$r"
+    [[ "$sshp" =~ ^[0-9]+$ ]] && [ "$sshp" -ge 1 ] && [ "$sshp" -le 65535 ] || { fallo "Puerto inválido."; return; }
+    ss -tln 2>/dev/null | awk 'NR>1{print $4}' | grep -qE "[:.]${sshp}$" || msg "${A}⚠️  No veo SSH escuchando en el puerto $sshp (sigo igual).${F}"
+
+    if liberar_53; then modo=direct; udp=":53"; else modo=nat; udp=":5300"
+        ss -H -uln 'sport = :5300' 2>/dev/null | grep -q . && { fallo "El puerto 5300 también está ocupado."; return; }
+    fi
+
+    mkdir -p "$DIR" && chown root:root "$DIR" && chmod 700 "$DIR"
+    msg "\n${C}Descargando el servidor ($arch) desde tu repositorio...${F}"
+    local sha tmp
+    sha="SHA_$arch"; sha="${!sha}"
+    if [ ! -f "$DIR/dnstt-lcs" ] || ! echo "$sha  $DIR/dnstt-lcs" | sha256sum -c --status 2>/dev/null; then
+        tmp=$(mktemp "$DIR/.dl.XXXXXX")
+        if ! curl -fsSL --max-time 120 "$REPO_RAW/dnstt-lcs-$arch" -o "$tmp" 2>/dev/null && ! wget -qO "$tmp" "$REPO_RAW/dnstt-lcs-$arch" 2>/dev/null; then
+            rm -f "$tmp"; fallo "No pude descargar el binario."; return
+        fi
+        echo "$sha  $tmp" | sha256sum -c --status 2>/dev/null || { rm -f "$tmp"; fallo "El binario descargado no coincide con el sha256 esperado."; return; }
+        install -m 0755 "$tmp" "$DIR/dnstt-lcs"; rm -f "$tmp"
+    fi
+
+    # Claves: reusar las de una instalacion anterior para no cambiar la Pubkey de los clientes
+    if [ -s "$DIR/server.key" ] && [ -s "$DIR/server.pub" ]; then
+        msg "${V}Uso las claves de la instalación anterior (la Pubkey no cambia).${F}"
+    elif [ -s /etc/slowdns/server.key ] && [ -s /etc/slowdns/server.pub ]; then
+        read -r -p "Encontré las claves del SlowDNS viejo. ¿Usarlas para que la Pubkey no cambie? [s/n]: " r || return
+        if [[ "$r" =~ ^[sS] ]]; then cp /etc/slowdns/server.key /etc/slowdns/server.pub "$DIR/"; fi
+    fi
+    if [ ! -s "$DIR/server.key" ]; then
+        "$DIR/dnstt-lcs" -gen-key -privkey-file "$DIR/server.key" -pubkey-file "$DIR/server.pub" >/dev/null 2>&1
+        [ -s "$DIR/server.key" ] || { fallo "No pude generar las claves."; return; }
+    fi
+    chmod 600 "$DIR/server.key"; chmod 644 "$DIR/server.pub"
+
+    cat > "$ENV_FILE" <<ENVEOF
+LCS_MODE="$modo"
+LCS_UDP="$udp"
+LCS_NS="$ns"
+LCS_A="$a"
+LCS_UPSTREAM="127.0.0.1:$sshp"
+LCS_FAST="true"
+LCS_MTU="1232"
+ENVEOF
+    chmod 600 "$ENV_FILE"
+    escribir_reglas
+    escribir_unit
+    ajustar_buffers
+    if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
+        ufw allow 53/udp >/dev/null 2>&1 && touch "$DIR/ufw_added"
+    fi
+    systemctl enable --now "$SVC" >/dev/null 2>&1
+    sleep 2
+    if ! systemctl is-active --quiet "$SVC"; then
+        journalctl -u "$SVC" -n 15 --no-pager 2>/dev/null
+        systemctl disable --now "$SVC" >/dev/null 2>&1
+        rm -f "$UNIT"; systemctl daemon-reload
+        fallo "El servicio no arrancó (mirá el log de arriba). Se deshizo la instalación; las claves quedan en $DIR."
+        return
+    fi
+    mostrar_datos
+    msg "\n${A}Acordate de abrir el puerto 53 UDP en el firewall del panel de tu proveedor (si tiene).${F}"
+    [ "$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null)" = bbr ] || msg "${A}Tip: activá BBR (Menú 2 → BBR) para que el SSH también vaya más rápido.${F}"
+}
+
+# ---------------------------------------------------------------- editar
+cambiar_env() {
+    local key="$1" val="$2" bak
+    bak="$ENV_FILE.bak"
+    cp -p "$ENV_FILE" "$bak"
+    sed -i "s|^$key=.*|$key=\"$val\"|" "$ENV_FILE"
+    systemctl restart "$SVC"; sleep 2
+    if systemctl is-active --quiet "$SVC"; then
+        rm -f "$bak"; msg "${V}✅ Listo.${F}"
+    else
+        msg "${R}❌ No arrancó con ese valor. Volviendo atrás...${F}"
+        cp -p "$bak" "$ENV_FILE"; rm -f "$bak"
+        systemctl restart "$SVC"
+    fi
+}
+
+cambiar_a() {
+    msg "Dominio A actual: $(env_get LCS_A)"
+    read -r -p "Nuevo dominio A (Enter = no cambiar): " n || return
+    [ -n "$n" ] || { msg "Sin cambios."; return; }
+    [[ "$n" =~ $DOM_RE ]] || { msg "${A}Dominio inválido.${F}"; return; }
+    sed -i "s|^LCS_A=.*|LCS_A=\"$n\"|" "$ENV_FILE"
+    msg "${V}✅ Guardado (es solo informativo, no reinicia el servicio).${F}"
+}
+
+cambiar_ns() {
+    msg "Dominio NS actual: $(env_get LCS_NS)"
+    read -r -p "Nuevo dominio NS (Enter = no cambiar): " n || return
+    [ -n "$n" ] || { msg "Sin cambios."; return; }
+    [[ "$n" =~ $DOM_RE ]] || { msg "${A}Dominio inválido.${F}"; return; }
+    cambiar_env LCS_NS "$n"
+}
+
+cambiar_ssh() {
+    msg "Destino SSH actual: $(env_get LCS_UPSTREAM)"
+    read -r -p "Nuevo puerto SSH (Enter = no cambiar): " n || return
+    [ -n "$n" ] || { msg "Sin cambios."; return; }
+    [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -ge 1 ] && [ "$n" -le 65535 ] || { msg "${A}Puerto inválido.${F}"; return; }
+    cambiar_env LCS_UPSTREAM "127.0.0.1:$n"
+}
+
+cambiar_rapido() {
+    local f; f=$(env_get LCS_FAST)
+    msg "Modo rápido actual: $( [ "$f" = true ] && echo 'ACTIVADO' || echo 'desactivado (dnstt original)')"
+    read -r -p "¿Activarlo? [s = activar / n = desactivar / Enter = no cambiar]: " n || return
+    case "$n" in s|S) cambiar_env LCS_FAST true ;; n|N) cambiar_env LCS_FAST false ;; *) msg "Sin cambios." ;; esac
+}
+
+cambiar_mtu() {
+    msg "MTU actual: $(env_get LCS_MTU) (normal 1232; si hay cortes o no conecta con algunas operadoras, probá 1000 o 900)"
+    read -r -p "Nuevo MTU 512-1232 (Enter = no cambiar): " n || return
+    [ -n "$n" ] || { msg "Sin cambios."; return; }
+    [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -ge 512 ] && [ "$n" -le 1232 ] || { msg "${A}Valor inválido.${F}"; return; }
+    cambiar_env LCS_MTU "$n"
+}
+
+probar() {
+    instalado || return
+    local port ok=1
+    [ "$(env_get LCS_MODE)" = nat ] && port=5300 || port=53
+    systemctl is-active --quiet "$SVC" && msg "${V}✔ Servicio activo${F}" || { msg "${R}✘ Servicio detenido${F}"; ok=0; }
+    ss -H -uln "sport = :$port" 2>/dev/null | grep -q . && msg "${V}✔ Escuchando en UDP $port${F}" || { msg "${R}✘ Nadie escucha en UDP $port${F}"; ok=0; }
+    iptables -S INPUT 2>/dev/null | grep -q -- '--comment slowdns-lcs' && msg "${V}✔ Reglas de firewall puestas${F}" || msg "${A}• No veo las reglas de firewall${F}"
+    local sshp; sshp=$(env_get LCS_UPSTREAM | awk -F: '{print $NF}')
+    ss -tln 2>/dev/null | awk 'NR>1{print $4}' | grep -qE "[:.]${sshp}$" && msg "${V}✔ SSH escuchando en $sshp${F}" || { msg "${R}✘ No hay SSH en el puerto $sshp${F}"; ok=0; }
+    if command -v dig >/dev/null 2>&1; then
+        dig +tries=1 +time=3 @127.0.0.1 -p "$port" "prueba.$(env_get LCS_NS)" TXT 2>/dev/null | grep -q 'status:' \
+            && msg "${V}✔ Responde consultas DNS de su dominio${F}" || { msg "${R}✘ No responde consultas DNS${F}"; ok=0; }
+    fi
+    local ns; ns=$(env_get LCS_NS)
+    if command -v dig >/dev/null 2>&1; then
+        local d; d=$(dig +short NS "$ns" @1.1.1.1 2>/dev/null | head -1)
+        [ -n "$d" ] && msg "${V}✔ El NS $ns está delegado a: $d${F}" || msg "${A}• Desde afuera no veo el registro NS de $ns (puede tardar en propagarse)${F}"
+    fi
+    [ "$ok" = 1 ] && msg "\n${V}Todo bien del lado del servidor.${F}" || msg "\n${A}Revisá lo marcado con ✘ (log: journalctl -u $SVC -n 50).${F}"
+}
+
+desinstalar() {
+    instalado || { fallo "SLOWDNS LCS no está instalado."; return; }
+    read -r -p "¿Desinstalar SLOWDNS LCS? [s/n]: " r || return
+    [[ "$r" =~ ^[sS] ]] || return
+    systemctl disable --now "$SVC" >/dev/null 2>&1
+    bash "$DIR/reglas.sh" stop 2>/dev/null
+    rm -f "$UNIT"; systemctl daemon-reload
+    [ -f "$DIR/ufw_added" ] && ufw delete allow 53/udp >/dev/null 2>&1
+    rm -f "$DIR/ufw_added" "$ENV_FILE"
+    read -r -p "¿Borrar también las claves? (si no, al reinstalar se mantiene la misma Pubkey) [s/n]: " r || return
+    if [[ "$r" =~ ^[sS] ]]; then rm -rf "$DIR"; msg "${V}✅ Desinstalado y borrado.${F}"
+    else msg "${V}✅ Desinstalado. Las claves quedan en $DIR.${F}"; fi
+}
+
+opt(){ echo -e "${R}[${C}$1${R}] ${A}• ${B}$2${F}"; }
+
+editar_menu() {
+    while true; do
+        clear
+        echo -e "\E[44;1;37m            EDITAR SLOWDNS LCS                ${F}\n"
+        opt 01 "DOMINIO A        ($(env_get LCS_A))"
+        opt 02 "DOMINIO NS       ($(env_get LCS_NS))"
+        opt 03 "PUERTO SSH       ($(env_get LCS_UPSTREAM))"
+        opt 04 "MODO RAPIDO      ($(env_get LCS_FAST))"
+        opt 05 "MTU              ($(env_get LCS_MTU))"
+        opt 00 "VOLVER"
+        echo ""
+        read -r -p "QUE DESEA HACER ?? " op || return
+        case "$op" in
+            1|01) cambiar_a ;; 2|02) cambiar_ns ;; 3|03) cambiar_ssh ;;
+            4|04) cambiar_rapido ;; 5|05) cambiar_mtu ;;
+            0|00) return ;; *) msg "Opción inválida." ;;
+        esac
+        pausa
+    done
+}
+
+menu() {
+    while true; do
+        clear
+        echo -e "\E[44;1;37m            SLOWDNS LCS (TODAS LAS APPS)      ${F}\n"
+        if instalado; then
+            systemctl is-active --quiet "$SVC" && msg "Estado: ${V}ACTIVO${F}" || msg "Estado: ${R}DETENIDO${F}"
+            msg "NS: $(env_get LCS_NS)\n"
+            opt 01 "VER DATOS DE CONEXION"
+            opt 02 "EDITAR (DOMINIOS / PUERTO SSH / MODO RAPIDO / MTU)"
+            opt 03 "PROBAR QUE TODO FUNCIONE"
+            opt 04 "REINICIAR SERVICIO"
+            opt 05 "VER LOG EN VIVO (Ctrl+C para salir)"
+            opt 06 "DESINSTALAR"
+        else
+            msg "${A}No está instalado.${F}\n"
+            opt 01 "INSTALAR SLOWDNS LCS"
+        fi
+        opt 00 "VOLVER"
+        echo ""
+        read -r -p "QUE DESEA HACER ?? " op || return
+        if instalado; then
+            case "$op" in
+                1|01) mostrar_datos ;;
+                2|02) editar_menu; continue ;;
+                3|03) probar ;;
+                4|04) systemctl restart "$SVC"; sleep 2
+                      systemctl is-active --quiet "$SVC" && msg "${V}✅ Reiniciado.${F}" || msg "${R}❌ No arrancó: journalctl -u $SVC${F}" ;;
+                5|05) journalctl -u "$SVC" -n 30 -f ;;
+                6|06) desinstalar ;;
+                0|00) return ;;
+                *) msg "Opción inválida." ;;
+            esac
+        else
+            case "$op" in
+                1|01) instalar ;;
+                0|00) return ;;
+                *) msg "Opción inválida." ;;
+            esac
+        fi
+        pausa
+    done
+}
+
+case "${1:-}" in
+    datos)       mostrar_datos ;;
+    json)        mostrar_json ;;
+    desinstalar) desinstalar ;;
+    *)           menu ;;
+esac
+exit 0

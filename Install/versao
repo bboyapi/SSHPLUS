@@ -1,5 +1,6 @@
-VERSAO: 61
+VERSAO: 62
 
+Nuevo: SLOWDNS LCS propio (Menu Conexiones - 08): dnstt 2026 + modo rapido, todas las apps
 Nuevo: SLOWDNS HC para HTTP Custom (Menu Conexiones - 10), binario en el repo
 Nuevo: SLOWDNS EPRO (Menu Conexiones - 09)
 VIGIA: nuevas opciones --activar --desactivar --bloquear --desbloquear (para el panel web)
