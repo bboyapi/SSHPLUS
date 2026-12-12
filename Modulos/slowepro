@@ -1,0 +1,335 @@
+#!/bin/bash
+# SlowDNS ePro para SSHPlus (Menu Conexiones -> SLOWDNS EPRO)
+# Instala el binario ePro (pide la clave de instalacion de un solo uso).
+# NO modifica nada de lo ya instalado.
+# Uso: slowepro             (menu: instalar / ver datos / editar / desinstalar)
+#      slowepro datos | epro-slow | desinstalar
+set -u
+DIR=/opt/slowdns-epro
+SVC=slowdns-epro
+UNIT=/etc/systemd/system/$SVC.service
+PORT=5300
+URL="https://instalar.charly-tricks.dev/bin"
+
+msg()  { echo -e "$*"; }
+fallo(){ echo -e "\n❌ $*"; exit 1; }
+
+ip_publica() {
+    local ip
+    ip=$(curl -s --max-time 6 https://ifconfig.me 2>/dev/null)
+    [[ "$ip" =~ ^[0-9.]+$ ]] || ip=$(curl -s --max-time 6 https://api.ipify.org 2>/dev/null)
+    [[ "$ip" =~ ^[0-9.]+$ ]] || ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+    echo "$ip"
+}
+
+mostrar_datos() {
+    local dom ip pub host_dom
+    dom=$(grep -E '^ExecStart=' "$UNIT" 2>/dev/null | awk '{print $(NF-1)}')
+    pub=$(cat "$DIR/server.pub" 2>/dev/null)
+    ip=$(ip_publica)
+    host_dom=$(cat "$DIR/host_domain" 2>/dev/null)
+    local host_field="$host_dom:53"
+    [ -n "$host_dom" ] || { host_dom="(sin guardar)"; host_field="(no guardado, cargalo con la opción 2 del menú)"; }
+    msg ""
+    msg "✅ DATOS DE CONEXION SLOWDNS"
+    msg "──────────────────────────────"
+    msg "🌐 Nameserver (NS):         $dom"
+    msg "🖥️  Host:Puerto SSH (app):  $host_field"
+    msg "🔌 Puerto SlowDNS:          53 (UDP)"
+    msg "🔑 Pubkey:                  $pub"
+    msg ""
+    msg "ℹ️  En la app: el NS va en el campo 'Nameserver' y '$host_field' en el campo"
+    msg "   'Host:puerto SSH'. No son el mismo dato, no los mezcles."
+    msg ""
+    msg "📌 Revisá que en tu DNS (nube GRIS / solo DNS) tengas:"
+    msg "   • Tipo A  : $host_dom  →  $ip"
+    msg "   • Tipo NS : $dom  →  $host_dom"
+}
+
+leer_config() {
+    EXEC_DOM=$(grep -E '^ExecStart=' "$UNIT" 2>/dev/null | awk '{print $(NF-1)}')
+    EXEC_SSHP=$(grep -E '^ExecStart=' "$UNIT" 2>/dev/null | awk '{print $NF}' | awk -F: '{print $2}')
+    EXEC_HOST=$(cat "$DIR/host_domain" 2>/dev/null)
+}
+
+cambiar_a() {
+    leer_config
+    msg "Dominio A actual: ${EXEC_HOST:-(sin guardar)}"
+    read -r -p "Nuevo dominio con registro A (Enter para no cambiar): " nuevo
+    [ -n "$nuevo" ] || { msg "Sin cambios."; return; }
+    [[ "$nuevo" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}$ ]] || { msg "⚠️  Dominio inválido, sin cambios."; return; }
+    echo "$nuevo" > "$DIR/host_domain"
+    msg "✅ Dominio A actualizado a $nuevo. No hace falta reiniciar el servicio."
+}
+
+cambiar_ns() {
+    leer_config
+    msg "Dominio NS actual: $EXEC_DOM"
+    read -r -p "Nuevo dominio con registro NS (Enter para no cambiar): " nuevo
+    [ -n "$nuevo" ] || { msg "Sin cambios."; return; }
+    [[ "$nuevo" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}$ ]] || { msg "⚠️  Dominio inválido, sin cambios."; return; }
+    local bak="$UNIT.bak-$(date +%s)"
+    cp -p "$UNIT" "$bak"
+    sed -i "s|$EXEC_DOM 127\.0\.0\.1:|$nuevo 127.0.0.1:|" "$UNIT"
+    systemctl daemon-reload
+    systemctl restart "$SVC"
+    sleep 2
+    if systemctl is-active --quiet "$SVC"; then
+        msg "✅ Dominio NS actualizado a $nuevo."
+    else
+        msg "❌ No arrancó con ese dominio. Revirtiendo..."
+        cp -p "$bak" "$UNIT"
+        systemctl daemon-reload
+        systemctl restart "$SVC"
+        msg "Se volvió al dominio anterior ($EXEC_DOM)."
+    fi
+}
+
+cambiar_puerto() {
+    leer_config
+    msg "Puerto SSH actual: $EXEC_SSHP"
+    read -r -p "Nuevo puerto SSH (Enter para no cambiar): " nuevo
+    [ -n "$nuevo" ] || { msg "Sin cambios."; return; }
+    [[ "$nuevo" =~ ^[0-9]+$ ]] || { msg "⚠️  Puerto inválido, sin cambios."; return; }
+    local bak="$UNIT.bak-$(date +%s)"
+    cp -p "$UNIT" "$bak"
+    sed -i "s|127\.0\.0\.1:$EXEC_SSHP|127.0.0.1:$nuevo|" "$UNIT"
+    systemctl daemon-reload
+    systemctl restart "$SVC"
+    sleep 2
+    if systemctl is-active --quiet "$SVC"; then
+        msg "✅ Puerto SSH actualizado a $nuevo."
+    else
+        msg "❌ No arrancó con ese puerto. Revirtiendo..."
+        cp -p "$bak" "$UNIT"
+        systemctl daemon-reload
+        systemctl restart "$SVC"
+        msg "Se volvió al puerto anterior ($EXEC_SSHP)."
+    fi
+}
+
+editar_menu() {
+    [ -f "$UNIT" ] || fallo "SlowDNS no está instalado. Corré el script sin argumentos para instalar."
+    while true; do
+        msg ""
+        msg "── MENÚ SLOWDNS ──"
+        msg "1) Ver datos de conexión"
+        msg "2) Cambiar dominio A"
+        msg "3) Cambiar dominio NS"
+        msg "4) Cambiar puerto SSH"
+        msg "5) Salir"
+        read -r -p "Opción: " op
+        case "$op" in
+            1) mostrar_datos ;;
+            2) cambiar_a ;;
+            3) cambiar_ns ;;
+            4) cambiar_puerto ;;
+            5) break ;;
+            *) msg "Opción inválida." ;;
+        esac
+    done
+}
+
+desinstalar() {
+    [ -f "$UNIT" ] || fallo "No hay nada instalado por este script."
+    systemctl stop "$SVC" 2>/dev/null
+    systemctl disable "$SVC" 2>/dev/null
+    rm -f "$UNIT"
+    systemctl daemon-reload
+    if [ -f "$DIR/ufw_added" ]; then
+        ufw delete allow ${PORT}/udp >/dev/null 2>&1
+    fi
+    rm -rf "$DIR"
+    rm -f /usr/local/bin/epro-slow
+    msg "✅ SlowDNS desinstalado. El resto del sistema quedó como estaba."
+}
+
+instalar() {
+    [ "$(id -u)" = 0 ] || fallo "Ejecutalo como root."
+    command -v systemctl >/dev/null 2>&1 || fallo "Hace falta systemd."
+    if ! command -v iptables >/dev/null 2>&1; then
+        command -v apt-get >/dev/null 2>&1 && apt-get install -y iptables >/dev/null 2>&1
+        command -v iptables >/dev/null 2>&1 || fallo "Falta iptables y no pude instalarlo."
+    fi
+
+    if [ -f "$UNIT" ]; then
+        msg "ℹ️  SlowDNS ya está instalado por este script."
+        if [ ! -x /usr/local/bin/epro-slow ]; then
+            cp "$0" "$DIR/panel.sh" 2>/dev/null
+            chmod 700 "$DIR/panel.sh"
+            cat > /usr/local/bin/epro-slow <<'WRAPEOF'
+#!/bin/bash
+exec bash /opt/slowdns-epro/panel.sh epro-slow
+WRAPEOF
+            chmod 755 /usr/local/bin/epro-slow
+            msg "✅ Se agregó el comando epro-slow para que puedas editar la configuración vos mismo."
+            [ -f "$DIR/host_domain" ] || msg "ℹ️  No tenía guardado el dominio A: entrá con 'epro-slow' y cargalo en la opción 2."
+        fi
+        msg "   Para ver datos o editar la configuración, escribí: epro-slow"
+        mostrar_datos
+        exit 0
+    fi
+
+    # ── Chequeos: no pisar nada ──
+    local otro=0
+    if ss -uln 2>/dev/null | awk 'NR>1{print $4}' | grep -qE "[:*]${PORT}$"; then
+        msg "⚠️  Ya hay algo escuchando en UDP $PORT."; otro=1
+    fi
+    if iptables -t nat -S PREROUTING 2>/dev/null | grep -qE -- "--dport 53 "; then
+        msg "⚠️  Ya existe una redirección del puerto 53 (probablemente otro SlowDNS)."; otro=1
+    fi
+    if ss -uln 2>/dev/null | awk 'NR>1{print $4}' | grep -E ':53$' | grep -vqE '^127\.|^\[::1\]'; then
+        msg "⚠️  Hay un servicio usando el puerto UDP 53 hacia afuera."; otro=1
+    fi
+    if [ "$otro" = 1 ]; then
+        fallo "No instalo para no romper lo que ya tenés. No se modificó nada."
+    fi
+
+    # ── Datos ──
+    msg "ℹ️  Necesitás tener ya creados en tu DNS (Cloudflare u otro), en nube GRIS / solo DNS:"
+    msg "   • Un registro A  (apuntando a la IP de este VPS)"
+    msg "   • Un registro NS (apuntando a ese registro A)"
+    msg ""
+    local host_dom="${1:-}"
+    if [ -z "$host_dom" ]; then
+        read -r -p "🌐 1) Dominio con el registro A (ej: inter.tudominio.com): " host_dom
+    fi
+    [[ "$host_dom" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}$ ]] || fallo "Dominio inválido: $host_dom"
+
+    local dom="${2:-}"
+    if [ -z "$dom" ]; then
+        read -r -p "🌐 2) Dominio con el registro NS, el que vas a usar como Nameserver (ej: slow.tudominio.com): " dom
+    fi
+    [[ "$dom" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}$ ]] || fallo "Dominio inválido: $dom"
+
+    local sshp
+    sshp=$(sshd -T 2>/dev/null | awk '/^port /{print $2; exit}')
+    [ -n "$sshp" ] || sshp=22
+    read -r -p "🔌 Puerto de SSH del servidor [$sshp]: " r
+    [ -n "${r:-}" ] && sshp="$r"
+    [[ "$sshp" =~ ^[0-9]+$ ]] || fallo "Puerto inválido."
+    ss -tln 2>/dev/null | awk 'NR>1{print $4}' | grep -qE "[:.]${sshp}$" || \
+        msg "⚠️  No veo SSH escuchando en el puerto $sshp (sigo igual)."
+
+    # ── Clave de un solo uso + descarga ──
+    command -v curl >/dev/null 2>&1 || fallo "Falta curl (apt install curl)."
+    local clave=""
+    read -r -p "🔑 Clave de instalación: " clave
+    [ -n "$clave" ] || fallo "Sin clave no se puede instalar."
+    mkdir -p "$DIR" && chmod 700 "$DIR"
+    local hdr code
+    hdr=$(mktemp)
+    code=$(curl -4 -sS -m 120 -o "$DIR/slowdns" -D "$hdr" -w '%{http_code}' --data-urlencode "clave=$clave" "$URL" 2>/dev/null)
+    if [ "$code" != "200" ]; then
+        rm -rf "$DIR" "$hdr"
+        case "$code" in
+            403) fallo "Clave inválida, ya usada o de otro VPS. No se instaló nada." ;;
+            429) fallo "Demasiados intentos. Probá de nuevo en unos minutos." ;;
+            *)   fallo "No pude conectar con el servidor de licencias (código ${code:-0}). No se instaló nada." ;;
+        esac
+    fi
+    local sha
+    sha=$(grep -i '^x-bin-sha256:' "$hdr" | awk '{print $2}' | tr -d '\r')
+    rm -f "$hdr"
+    chmod 755 "$DIR/slowdns"
+    if [ -z "$sha" ] || ! echo "$sha  $DIR/slowdns" | sha256sum -c --status 2>/dev/null; then
+        rm -rf "$DIR"; fallo "La descarga llegó dañada. No se instaló nada (volvé a correr el script)."
+    fi
+
+    # ── Claves ──
+    "$DIR/slowdns" -gen-key -privkey-file "$DIR/server.key" -pubkey-file "$DIR/server.pub" >/dev/null 2>&1
+    [ -s "$DIR/server.key" ] && [ -s "$DIR/server.pub" ] || { rm -rf "$DIR"; fallo "No pude generar las claves."; }
+    chmod 600 "$DIR/server.key"
+    echo "$host_dom" > "$DIR/host_domain"
+
+    # ── Servicio ──
+    cat > "$UNIT" <<UNITEOF
+[Unit]
+Description=SlowDNS (ePro)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=$DIR/slowdns -udp :$PORT -privkey-file $DIR/server.key $dom 127.0.0.1:$sshp
+ExecStartPost=/bin/sh -c 'iptables -I INPUT -p udp --dport $PORT -m comment --comment slowdns-epro -j ACCEPT; iptables -t nat -I PREROUTING -p udp --dport 53 -m comment --comment slowdns-epro -j REDIRECT --to-ports $PORT'
+ExecStopPost=-/bin/sh -c 'iptables -D INPUT -p udp --dport $PORT -m comment --comment slowdns-epro -j ACCEPT; iptables -t nat -D PREROUTING -p udp --dport 53 -m comment --comment slowdns-epro -j REDIRECT --to-ports $PORT'
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+UNITEOF
+
+    if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
+        ufw allow ${PORT}/udp >/dev/null 2>&1 && touch "$DIR/ufw_added"
+    fi
+
+    systemctl daemon-reload
+    systemctl enable --now "$SVC" >/dev/null 2>&1
+    sleep 2
+    if ! systemctl is-active --quiet "$SVC"; then
+        msg "❌ El servicio no arrancó. Revertiendo..."
+        desinstalar >/dev/null 2>&1
+        fallo "Instalación cancelada y revertida."
+    fi
+    cp "$0" "$DIR/panel.sh" 2>/dev/null
+    chmod 700 "$DIR/panel.sh"
+    cat > /usr/local/bin/epro-slow <<'WRAPEOF'
+#!/bin/bash
+exec bash /opt/slowdns-epro/panel.sh epro-slow
+WRAPEOF
+    chmod 755 /usr/local/bin/epro-slow
+
+    mostrar_datos
+    msg ""
+    msg "👉 De ahora en más, para ver estos datos o cambiar dominios/puerto, escribí: epro-slow"
+}
+
+menu_sshplus() {
+    while true; do
+        clear
+        echo -e "\E[44;1;37m            SLOWDNS EPRO                     \033[0m\n"
+        if [ -f "$UNIT" ]; then
+            systemctl is-active --quiet "$SVC" && echo -e "\033[1;32mEstado: ACTIVO\033[0m" || echo -e "\033[1;31mEstado: DETENIDO\033[0m"
+            echo ""
+            echo -e "\033[1;31m[\033[1;36m01\033[1;31m] \033[1;33m• \033[1;37mVER DATOS DE CONEXION\033[0m"
+            echo -e "\033[1;31m[\033[1;36m02\033[1;31m] \033[1;33m• \033[1;37mEDITAR (DOMINIO A / NS / PUERTO SSH)\033[0m"
+            echo -e "\033[1;31m[\033[1;36m03\033[1;31m] \033[1;33m• \033[1;37mREINICIAR SERVICIO\033[0m"
+            echo -e "\033[1;31m[\033[1;36m04\033[1;31m] \033[1;33m• \033[1;37mDESINSTALAR\033[0m"
+        else
+            echo -e "\033[1;33mNo esta instalado.\033[0m\n"
+            echo -e "\033[1;31m[\033[1;36m01\033[1;31m] \033[1;33m• \033[1;37mINSTALAR SLOWDNS EPRO\033[0m"
+        fi
+        echo -e "\033[1;31m[\033[1;36m00\033[1;31m] \033[1;33m• \033[1;37mVOLVER\033[0m"
+        echo ""
+        read -r -p "QUE DESEA HACER ?? " op || return
+        if [ -f "$UNIT" ]; then
+            case "$op" in
+                1|01) mostrar_datos ;;
+                2|02) editar_menu; continue ;;
+                3|03) systemctl restart "$SVC"; sleep 2; systemctl is-active --quiet "$SVC" && msg "✅ Reiniciado." || msg "❌ No arrancó: journalctl -u $SVC" ;;
+                4|04) read -r -p "¿Seguro que querés desinstalar SlowDNS ePro? [s/n]: " r; [[ "$r" =~ ^[sS] ]] && desinstalar ;;
+                0|00) return ;;
+                *) msg "Opción inválida." ;;
+            esac
+        else
+            case "$op" in
+                1|01) ( instalar ) ;;
+                0|00) return ;;
+                *) msg "Opción inválida." ;;
+            esac
+        fi
+        echo ""; read -r -p "Enter para continuar..." _ || return
+    done
+}
+
+case "${1:-}" in
+    "")           menu_sshplus ;;
+    instalar)     instalar "${2:-}" "${3:-}" ;;
+    datos)        [ -f "$UNIT" ] && mostrar_datos || fallo "SlowDNS no está instalado." ;;
+    epro-slow)    editar_menu ;;
+    desinstalar)  desinstalar ;;
+    *)            instalar "${1:-}" "${2:-}" ;;
+esac
+exit 0

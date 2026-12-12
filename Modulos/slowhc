@@ -1,0 +1,322 @@
+#!/bin/bash
+# =============================================================================
+#  SLOWDNS HC para SSHPlus (Menu Conexiones -> SLOWDNS HC)
+#  Servidor SlowDNS del paquete "HC-only": SOLO funciona con HTTP Custom
+#  (version nueva; la build 934 hay que actualizarla).
+#  - Escucha directo en UDP 53 con NOTRACK (sin redireccion NAT 53->5300).
+#  - Binario e install.sh alojados en el repo bboyapi/SSHPLUS (SlowdnsHC/),
+#    verificados con sha256 antes de instalar.
+#  Uso: slowhc            (menu)
+#       slowhc datos | desinstalar
+# =============================================================================
+set -u
+
+DIR=/root/slowdns
+ENV_FILE="$DIR/slowdns.env"
+SVC=slowdns
+UNIT=/etc/systemd/system/slowdns.service
+REPO_RAW="https://raw.githubusercontent.com/bboyapi/SSHPLUS/main/SlowdnsHC"
+# Si actualizas el binario o el install.sh en el repo, cambia estos sha256:
+SHA_BIN="4a455c89e219cc7d045beaf425f3870a023056bbe593aeb9be55f2f2948f98b7"
+SHA_INST="544056744ece33877b64405ca1ab149b5e5435ed306add5786ba02176907d14b"
+
+V='\033[1;32m'; A='\033[1;33m'; R='\033[1;31m'; C='\033[1;36m'; B='\033[1;37m'; F='\033[0m'
+DOM_RE='^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}$'
+
+msg()  { echo -e "$*"; }
+fallo(){ echo -e "\n${R}❌ $*${F}"; return 1; }
+pausa(){ echo ""; read -r -p "Enter para continuar..." _ || exit 0; }
+instalado(){ [ -f "$UNIT" ] && [ -f "$ENV_FILE" ]; }
+
+env_get() { grep -E "^$1=" "$ENV_FILE" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"'; }
+
+ip_publica() {
+    local ip
+    ip=$(curl -4 -s --max-time 6 https://ifconfig.me 2>/dev/null)
+    [[ "$ip" =~ ^[0-9.]+$ ]] || ip=$(curl -4 -s --max-time 6 https://api.ipify.org 2>/dev/null)
+    [[ "$ip" =~ ^[0-9.]+$ ]] || ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+    echo "$ip"
+}
+
+mostrar_datos() {
+    instalado || { fallo "SLOWDNS HC no está instalado."; return; }
+    local ns ups pub ip a tipo
+    ns=$(env_get SLOWDNS_DOMAIN)
+    ups=$(env_get SLOWDNS_UPSTREAM_ADDR)
+    tipo=$(env_get SLOWDNS_EXTRA_ARGS | grep -oE -- '-record-type [^ ]+' | awk '{print $2}')
+    pub=$(cat "$DIR/server.pub" 2>/dev/null)
+    a=$(cat "$DIR/host_domain" 2>/dev/null)
+    ip=$(ip_publica)
+    msg ""
+    msg "${V}✅ DATOS DE CONEXION SLOWDNS HC${F}"
+    msg "──────────────────────────────"
+    systemctl is-active --quiet "$SVC" && msg "Estado:            ${V}ACTIVO${F}" || msg "Estado:            ${R}DETENIDO${F}"
+    msg "🌐 Nameserver (NS): ${V}$ns${F}"
+    msg "🖥️  IP / Host:       ${V}${a:-$ip}${F}  (IP: $ip)"
+    msg "🔌 Puerto:          53 UDP"
+    msg "🔑 Pubkey:          ${V}$pub${F}"
+    msg "🔁 Destino SSH:     $ups"
+    msg "🧩 Tipo de registro: ${tipo:-auto (TXT, NULL, ST, FT, RX, VX)}"
+    msg ""
+    msg "${A}ℹ️  Solo funciona con HTTP Custom (versión nueva). En la app pon la IP o el"
+    msg "   dominio A, el Nameserver y la Pubkey. Tipo: Automatic.${F}"
+    msg ""
+    msg "📌 En tu DNS (Cloudflare en nube GRIS / solo DNS):"
+    msg "   • Tipo A  : ${a:-(tu dominio A)}  →  $ip"
+    msg "   • Tipo NS : $ns  →  ${a:-(tu dominio A)}"
+}
+
+# Otro SlowDNS en el VPS le robaria el puerto 53
+conflictos() {
+    local hay=0
+    if systemctl is-active --quiet slowdns-epro 2>/dev/null; then
+        msg "${A}⚠️  Está activo SLOWDNS EPRO (opción 09). Desinstalalo primero.${F}"; hay=1
+    fi
+    if iptables -t nat -S PREROUTING 2>/dev/null | grep -qE -- "--dport 53 "; then
+        msg "${A}⚠️  Hay una redirección del puerto 53 (SlowDNS de la opción 08 u otro).${F}"
+        msg "${A}   Detenelo o quitalo desde su menú antes de instalar este.${F}"; hay=1
+    fi
+    if pgrep -f '/etc/slowdns/dns-server' >/dev/null 2>&1 || pgrep -f 'SSHPlus/dns/dns-server' >/dev/null 2>&1; then
+        msg "${A}⚠️  Está corriendo el SlowDNS viejo (opción 08). Detenelo primero.${F}"; hay=1
+    fi
+    return $hay
+}
+
+# systemd-resolved y otros DNS ocupan el 53 (aunque sea en 127.0.0.53)
+liberar_53() {
+    local occ
+    occ=$(ss -H -uln 'sport = :53' 2>/dev/null)
+    [ -z "$occ" ] && return 0
+    msg "${A}El puerto 53 UDP está ocupado:${F}"
+    ss -ulnp 'sport = :53' 2>/dev/null | sed 's/^/   /'
+    msg ""
+    msg "Para usar SlowDNS hay que apagar el DNS local (systemd-resolved u otro)."
+    msg "El VPS va a resolver nombres con 1.1.1.1 y 8.8.8.8."
+    read -r -p "¿Liberar el puerto 53? [s/n]: " r || return 1
+    [[ "$r" =~ ^[sS] ]] || { fallo "Instalación cancelada. No se modificó nada."; return 1; }
+    if systemctl list-unit-files 2>/dev/null | grep -q '^systemd-resolved'; then
+        systemctl disable --now systemd-resolved >/dev/null 2>&1
+    fi
+    for s in dnsmasq named bind9 unbound pdns-recursor coredns; do
+        systemctl is-active --quiet "$s" 2>/dev/null && systemctl disable --now "$s" >/dev/null 2>&1
+    done
+    if [ -L /etc/resolv.conf ] || ! grep -qs '^nameserver' /etc/resolv.conf || grep -qs '^nameserver 127\.0\.0\.53' /etc/resolv.conf; then
+        rm -f /etc/resolv.conf
+        printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /etc/resolv.conf
+    fi
+    sleep 1
+    if [ -n "$(ss -H -uln 'sport = :53' 2>/dev/null)" ]; then
+        ss -ulnp 'sport = :53' 2>/dev/null | sed 's/^/   /'
+        fallo "Todavía hay algo en el puerto 53. Revisalo a mano."; return 1
+    fi
+    msg "${V}Puerto 53 liberado.${F}"
+}
+
+descargar() {
+    local url="$1" dest="$2" sha="$3" tmp
+    tmp=$(mktemp "$DIR/.dl.XXXXXX") || return 1
+    if ! curl -fsSL --max-time 120 "$url" -o "$tmp" 2>/dev/null && ! wget -qO "$tmp" "$url" 2>/dev/null; then
+        rm -f "$tmp"; fallo "No pude descargar $url"; return 1
+    fi
+    if ! echo "$sha  $tmp" | sha256sum -c --status 2>/dev/null; then
+        rm -f "$tmp"; fallo "El archivo descargado no coincide con el sha256 esperado ($(basename "$dest"))."; return 1
+    fi
+    install -m 0755 -o root -g root "$tmp" "$dest" && rm -f "$tmp"
+}
+
+instalar() {
+    [ "$(id -u)" = 0 ] || { fallo "Ejecutalo como root."; return; }
+    command -v systemctl >/dev/null 2>&1 || { fallo "Hace falta systemd."; return; }
+    [ "$(uname -m)" = x86_64 ] || { fallo "Este binario es solo para VPS x86_64 (amd64). Tu VPS: $(uname -m)"; return; }
+    for c in curl ss ip iptables sha256sum; do
+        command -v "$c" >/dev/null 2>&1 || apt-get install -y curl iproute2 iptables coreutils >/dev/null 2>&1
+        command -v "$c" >/dev/null 2>&1 || { fallo "Falta el comando $c."; return; }
+    done
+    if instalado; then
+        msg "${A}SLOWDNS HC ya está instalado.${F}"; mostrar_datos; return
+    fi
+    conflictos || { fallo "No instalo para no romper lo que ya tenés."; return; }
+
+    clear
+    msg "${C}────────── INSTALAR SLOWDNS HC ──────────${F}"
+    msg "${A}⚠️  Funciona SOLO con HTTP Custom (versión nueva).${F}"
+    msg "   Para otras apps (DTunnel, NetMod, etc.) usá la opción 08 o 09."
+    msg ""
+    msg "Necesitás tener en tu DNS (Cloudflare u otro, en nube GRIS / solo DNS):"
+    msg "   • Un registro A  apuntando a la IP de este VPS"
+    msg "   • Un registro NS apuntando a ese registro A"
+    msg ""
+    local a ns sshp r
+    read -r -p "🌐 1) Dominio con el registro A (ej: slow.tudominio.com): " a || return
+    a="${a// /}"
+    [[ "$a" =~ $DOM_RE ]] || { fallo "Dominio inválido: $a"; return; }
+    read -r -p "🌐 2) Dominio con el registro NS / Nameserver (ej: ns.tudominio.com): " ns || return
+    ns="${ns// /}"
+    [[ "$ns" =~ $DOM_RE ]] || { fallo "Dominio inválido: $ns"; return; }
+    [ "$a" != "$ns" ] || { fallo "El dominio A y el NS no pueden ser el mismo."; return; }
+    sshp=$(sshd -T 2>/dev/null | awk '/^port /{print $2; exit}')
+    [ -n "$sshp" ] || sshp=22
+    read -r -p "🔌 Puerto SSH del servidor [$sshp]: " r || return
+    [ -n "${r:-}" ] && sshp="$r"
+    [[ "$sshp" =~ ^[0-9]+$ ]] && [ "$sshp" -ge 1 ] && [ "$sshp" -le 65535 ] || { fallo "Puerto inválido."; return; }
+    ss -tln 2>/dev/null | awk 'NR>1{print $4}' | grep -qE "[:.]${sshp}$" || msg "${A}⚠️  No veo SSH escuchando en el puerto $sshp (sigo igual).${F}"
+
+    liberar_53 || return
+
+    msg "\n${C}Descargando desde tu repositorio...${F}"
+    mkdir -p "$DIR" && chown root:root "$DIR" && chmod 755 "$DIR"
+    if [ ! -f "$DIR/slowdns" ] || ! echo "$SHA_BIN  $DIR/slowdns" | sha256sum -c --status 2>/dev/null; then
+        descargar "$REPO_RAW/slowdns" "$DIR/slowdns" "$SHA_BIN" || return
+    fi
+    if [ ! -f "$DIR/install.sh" ] || ! echo "$SHA_INST  $DIR/install.sh" | sha256sum -c --status 2>/dev/null; then
+        descargar "$REPO_RAW/install.sh" "$DIR/install.sh" "$SHA_INST" || return
+    fi
+    echo "$a" > "$DIR/host_domain"; chmod 644 "$DIR/host_domain"
+
+    msg "${C}Instalando y levantando el servicio...${F}"
+    # install.sh pregunta: IP de escucha / puerto UDP / dominio NS / destino SSH
+    if ! printf 'auto\n53\n%s\n127.0.0.1:%s\n' "$ns" "$sshp" | bash "$DIR/install.sh" install; then
+        fallo "No se pudo instalar. Revisá el mensaje de arriba (journalctl -u $SVC)."
+        return
+    fi
+    if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
+        ufw allow 53/udp >/dev/null 2>&1 && touch "$DIR/ufw_added"
+    fi
+    mostrar_datos
+    msg "\n${A}Acordate de abrir el puerto 53 UDP también en el panel de tu proveedor (si tiene firewall).${F}"
+}
+
+# Cambia un valor del slowdns.env y reinicia; si no arranca, vuelve atras
+cambiar_env() {
+    local key="$1" val="$2" bak
+    bak="$ENV_FILE.bak-$(date +%s)"
+    cp -p "$ENV_FILE" "$bak"
+    systemctl stop "$SVC"
+    sed -i "s|^$key=.*|$key=\"$val\"|" "$ENV_FILE"
+    systemctl start "$SVC"; sleep 2
+    if systemctl is-active --quiet "$SVC"; then
+        rm -f "$bak"; msg "${V}✅ Listo.${F}"
+    else
+        msg "${R}❌ No arrancó con ese valor. Volviendo atrás...${F}"
+        systemctl stop "$SVC" 2>/dev/null
+        cp -p "$bak" "$ENV_FILE"; rm -f "$bak"
+        systemctl start "$SVC"
+    fi
+}
+
+cambiar_a() {
+    msg "Dominio A actual: $(cat "$DIR/host_domain" 2>/dev/null || echo '(sin guardar)')"
+    read -r -p "Nuevo dominio A (Enter = no cambiar): " n || return
+    [ -n "$n" ] || { msg "Sin cambios."; return; }
+    [[ "$n" =~ $DOM_RE ]] || { msg "${A}Dominio inválido.${F}"; return; }
+    echo "$n" > "$DIR/host_domain"
+    msg "${V}✅ Guardado. Solo es informativo: el servicio no necesita reiniciarse.${F}"
+}
+
+cambiar_ns() {
+    msg "Dominio NS actual: $(env_get SLOWDNS_DOMAIN)"
+    read -r -p "Nuevo dominio NS (Enter = no cambiar): " n || return
+    [ -n "$n" ] || { msg "Sin cambios."; return; }
+    [[ "$n" =~ $DOM_RE ]] || { msg "${A}Dominio inválido.${F}"; return; }
+    cambiar_env SLOWDNS_DOMAIN "$n"
+}
+
+cambiar_ssh() {
+    msg "Destino SSH actual: $(env_get SLOWDNS_UPSTREAM_ADDR)"
+    read -r -p "Nuevo puerto SSH (Enter = no cambiar): " n || return
+    [ -n "$n" ] || { msg "Sin cambios."; return; }
+    [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -ge 1 ] && [ "$n" -le 65535 ] || { msg "${A}Puerto inválido.${F}"; return; }
+    cambiar_env SLOWDNS_UPSTREAM_ADDR "127.0.0.1:$n"
+}
+
+cambiar_tipo() {
+    local extra actual n t
+    extra=$(env_get SLOWDNS_EXTRA_ARGS)
+    actual=$(echo "$extra" | grep -oE -- '-record-type [^ ]+' | awk '{print $2}')
+    msg "Tipo actual: ${actual:-auto}"
+    msg "0) auto (recomendado)  1) TXT  2) NULL  3) ST  4) FT  5) RX  6) VX"
+    read -r -p "Elegí (Enter = no cambiar): " n || return
+    [ -n "$n" ] || { msg "Sin cambios."; return; }
+    case "$n" in 0) t=auto ;; [1-6]) t="$n" ;; *) msg "${A}Opción inválida.${F}"; return ;; esac
+    extra=$(echo "$extra" | sed -E 's/-record-type [^ ]+//; s/  +/ /g; s/^ //; s/ $//')
+    [ "$t" = auto ] || extra="${extra:+$extra }-record-type $t"
+    cambiar_env SLOWDNS_EXTRA_ARGS "$extra"
+}
+
+desinstalar() {
+    instalado || { fallo "SLOWDNS HC no está instalado."; return; }
+    read -r -p "¿Desinstalar SLOWDNS HC? [s/n]: " r || return
+    [[ "$r" =~ ^[sS] ]] || return
+    bash "$DIR/install.sh" uninstall
+    [ -f "$DIR/ufw_added" ] && ufw delete allow 53/udp >/dev/null 2>&1
+    read -r -p "¿Borrar también las claves y la configuración? (si no, al reinstalar se mantiene la misma Pubkey) [s/n]: " r || return
+    if [[ "$r" =~ ^[sS] ]]; then rm -rf "$DIR"; msg "${V}✅ Desinstalado y borrado.${F}"
+    else rm -f "$DIR/ufw_added"; msg "${V}✅ Desinstalado. Claves y configuración quedan en $DIR.${F}"; fi
+}
+
+editar_menu() {
+    while true; do
+        msg ""
+        msg "${C}── EDITAR SLOWDNS HC ──${F}"
+        msg "1) Cambiar dominio A"
+        msg "2) Cambiar dominio NS"
+        msg "3) Cambiar puerto SSH"
+        msg "4) Cambiar tipo de registro"
+        msg "0) Volver"
+        read -r -p "Opción: " op || return
+        case "$op" in
+            1) cambiar_a ;; 2) cambiar_ns ;; 3) cambiar_ssh ;; 4) cambiar_tipo ;;
+            0|00) return ;; *) msg "Opción inválida." ;;
+        esac
+    done
+}
+
+opt(){ echo -e "${R}[${C}$1${R}] ${A}• ${B}$2${F}"; }
+
+menu() {
+    while true; do
+        clear
+        echo -e "\E[44;1;37m            SLOWDNS HC (HTTP CUSTOM)          ${F}\n"
+        if instalado; then
+            systemctl is-active --quiet "$SVC" && msg "Estado: ${V}ACTIVO${F}" || msg "Estado: ${R}DETENIDO${F}"
+            msg "NS: $(env_get SLOWDNS_DOMAIN)\n"
+            opt 01 "VER DATOS DE CONEXION"
+            opt 02 "EDITAR (DOMINIO A / NS / PUERTO SSH / TIPO)"
+            opt 03 "REINICIAR SERVICIO"
+            opt 04 "VER LOG EN VIVO (Ctrl+C para salir)"
+            opt 05 "DESINSTALAR"
+        else
+            msg "${A}No está instalado. Funciona solo con HTTP Custom.${F}\n"
+            opt 01 "INSTALAR SLOWDNS HC"
+        fi
+        opt 00 "VOLVER"
+        echo ""
+        read -r -p "QUE DESEA HACER ?? " op || return
+        if instalado; then
+            case "$op" in
+                1|01) mostrar_datos ;;
+                2|02) editar_menu; continue ;;
+                3|03) systemctl restart "$SVC"; sleep 2
+                      systemctl is-active --quiet "$SVC" && msg "${V}✅ Reiniciado.${F}" || msg "${R}❌ No arrancó: journalctl -u $SVC${F}" ;;
+                4|04) journalctl -u "$SVC" -n 30 -f ;;
+                5|05) desinstalar ;;
+                0|00) return ;;
+                *) msg "Opción inválida." ;;
+            esac
+        else
+            case "$op" in
+                1|01) instalar ;;
+                0|00) return ;;
+                *) msg "Opción inválida." ;;
+            esac
+        fi
+        pausa
+    done
+}
+
+case "${1:-}" in
+    datos)       mostrar_datos ;;
+    desinstalar) desinstalar ;;
+    *)           menu ;;
+esac
+exit 0

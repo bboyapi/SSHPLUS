@@ -1,5 +1,7 @@
-VERSAO: 59
+VERSAO: 61
 
+Nuevo: SLOWDNS HC para HTTP Custom (Menu Conexiones - 10), binario en el repo
+Nuevo: SLOWDNS EPRO (Menu Conexiones - 09)
 VIGIA: nuevas opciones --activar --desactivar --bloquear --desbloquear (para el panel web)
 Contacto cambiado a @bboyapi
 Menu 2 renumerado: se quitaron Agregar/Quitar Host (eran de Squid)
