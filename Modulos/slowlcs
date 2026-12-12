@@ -195,10 +195,10 @@ quitar_viejo() {
 conflictos() {
     local hay=0
     if systemctl is-active --quiet slowdns-epro 2>/dev/null; then
-        msg "${A}⚠️  Está activo SLOWDNS EPRO (opción 09). Desinstalalo desde su menú.${F}"; hay=1
+        msg "${A}⚠️  Está activo un SlowDNS ePro instalado antes. Quitalo con: bash /opt/slowdns-epro/panel.sh desinstalar${F}"; hay=1
     fi
     if systemctl is-active --quiet slowdns 2>/dev/null && [ -f /root/slowdns/slowdns.env ]; then
-        msg "${A}⚠️  Está activo SLOWDNS HC (opción 10). Desinstalalo desde su menú.${F}"; hay=1
+        msg "${A}⚠️  Está activo SLOWDNS HC (opción 09). Desinstalalo desde su menú.${F}"; hay=1
     fi
     [ "$hay" = 1 ] && return 1
     if viejo_sshplus; then

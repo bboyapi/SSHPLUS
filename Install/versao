@@ -1,8 +1,10 @@
-VERSAO: 62
+VERSAO: 64
 
+Quitada la opcion SLOWDNS EPRO; SLOWDNS HC pasa a la opcion 09, V2RAY a la 10
+SLOWDNS HC: servidor nuevo (14 tipos de registro) + opcion para actualizarlo sin perder la Pubkey
 Nuevo: SLOWDNS LCS propio (Menu Conexiones - 08): dnstt 2026 + modo rapido, todas las apps
-Nuevo: SLOWDNS HC para HTTP Custom (Menu Conexiones - 10), binario en el repo
-Nuevo: SLOWDNS EPRO (Menu Conexiones - 09)
+Nuevo: SLOWDNS HC para HTTP Custom (Menu Conexiones - 09), binario en el repo
+(quitado en v64) SLOWDNS EPRO
 VIGIA: nuevas opciones --activar --desactivar --bloquear --desbloquear (para el panel web)
 Contacto cambiado a @bboyapi
 Menu 2 renumerado: se quitaron Agregar/Quitar Host (eran de Squid)
