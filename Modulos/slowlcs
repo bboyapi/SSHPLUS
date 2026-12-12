@@ -224,7 +224,10 @@ liberar_53() {
     read -r -p "¿Liberar el puerto 53? [s/n]: " r || return 1
     [[ "$r" =~ ^[sS] ]] || return 1
     if systemctl list-unit-files 2>/dev/null | grep -q '^systemd-resolved'; then
-        systemctl disable --now systemd-resolved >/dev/null 2>&1
+        # stop + disable + mask: que no vuelva a ocupar el 53 al reiniciar
+        systemctl stop systemd-resolved >/dev/null 2>&1
+        systemctl disable systemd-resolved >/dev/null 2>&1
+        systemctl mask systemd-resolved >/dev/null 2>&1
     fi
     local s
     for s in dnsmasq named bind9 unbound pdns-recursor coredns; do
@@ -235,11 +238,27 @@ liberar_53() {
         printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /etc/resolv.conf
     fi
     sleep 1
-    if [ -n "$(ss -H -uln 'sport = :53' 2>/dev/null)" ]; then
-        msg "${A}No se pudo liberar del todo; uso redirección 53 → 5300.${F}"; return 1
+    if ! forzar_53; then
+        msg "${A}El 53 sigue ocupado; uso redirección 53 → 5300.${F}"; return 1
     fi
     msg "${V}Puerto 53 liberado.${F}"
     return 0
+}
+
+# Si despues de apagar los DNS conocidos sigue algo en el 53, ofrece cerrarlo (con permiso)
+forzar_53() {
+    [ -z "$(ss -H -uln 'sport = :53' 2>/dev/null)" ] && return 0
+    msg "${A}Todavía hay algo usando el puerto 53:${F}"
+    ss -ulnp 'sport = :53' 2>/dev/null | sed 's/^/   /'
+    read -r -p "¿Cerrar a la fuerza esos procesos? (si es un DNS que usás para otra cosa, respondé n) [s/n]: " r || return 1
+    [[ "$r" =~ ^[sS] ]] || return 1
+    command -v fuser >/dev/null 2>&1 && fuser -k 53/udp >/dev/null 2>&1
+    local p
+    for p in $(ss -H -ulnp 'sport = :53' 2>/dev/null | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u); do
+        kill "$p" 2>/dev/null; sleep 1; kill -9 "$p" 2>/dev/null
+    done
+    sleep 1
+    [ -z "$(ss -H -uln 'sport = :53' 2>/dev/null)" ]
 }
 
 # ---------------------------------------------------------------- instalar
@@ -392,8 +411,23 @@ cambiar_mtu() {
     cambiar_env LCS_MTU "$n"
 }
 
+# A quien esta delegado un subdominio: se pregunta a los NS de la zona padre sin recursion
+# (preguntar NS a 1.1.1.1 no sirve: le pregunta al propio SlowDNS, que no responde NS)
+delegacion() {
+    local name="$1" zone="${1#*.}" pns
+    while [ "${zone//[^.]/}" != "" ]; do
+        pns=$(dig +short NS "$zone" @1.1.1.1 2>/dev/null | head -1)
+        if [ -n "$pns" ]; then
+            dig +norecurse +time=3 +tries=1 NS "$name" @"$pns" 2>/dev/null | awk '$4=="NS"{print $5; exit}' | sed 's/\.$//'
+            return
+        fi
+        zone="${zone#*.}"
+    done
+}
+
 probar() {
     instalado || return
+    command -v dig >/dev/null 2>&1 || apt-get install -y dnsutils >/dev/null 2>&1
     local port ok=1
     [ "$(env_get LCS_MODE)" = nat ] && port=5300 || port=53
     systemctl is-active --quiet "$SVC" && msg "${V}✔ Servicio activo${F}" || { msg "${R}✘ Servicio detenido${F}"; ok=0; }
@@ -407,8 +441,15 @@ probar() {
     fi
     local ns; ns=$(env_get LCS_NS)
     if command -v dig >/dev/null 2>&1; then
-        local d; d=$(dig +short NS "$ns" @1.1.1.1 2>/dev/null | head -1)
-        [ -n "$d" ] && msg "${V}✔ El NS $ns está delegado a: $d${F}" || msg "${A}• Desde afuera no veo el registro NS de $ns (puede tardar en propagarse)${F}"
+        local d a ipv
+        d=$(delegacion "$ns")
+        if [ -n "$d" ]; then
+            a=$(dig +short A "$d" @1.1.1.1 2>/dev/null | tail -1); ipv=$(ip_publica)
+            if [ "$a" = "$ipv" ]; then msg "${V}✔ $ns está delegado a $d → $a (este VPS)${F}"
+            else msg "${R}✘ $ns está delegado a $d → ${a:-sin IP}, pero este VPS es $ipv${F}"; ok=0; fi
+        else
+            msg "${R}✘ No encuentro el registro NS de $ns en la zona del dominio (crealo: Tipo NS, nombre ${ns%%.*}, valor $(env_get LCS_A))${F}"; ok=0
+        fi
     fi
     [ "$ok" = 1 ] && msg "\n${V}Todo bien del lado del servidor.${F}" || msg "\n${A}Revisá lo marcado con ✘ (log: journalctl -u $SVC -n 50).${F}"
 }

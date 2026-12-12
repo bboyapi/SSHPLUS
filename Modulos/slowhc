@@ -98,7 +98,10 @@ liberar_53() {
     read -r -p "¿Liberar el puerto 53? [s/n]: " r || return 1
     [[ "$r" =~ ^[sS] ]] || { fallo "Instalación cancelada. No se modificó nada."; return 1; }
     if systemctl list-unit-files 2>/dev/null | grep -q '^systemd-resolved'; then
-        systemctl disable --now systemd-resolved >/dev/null 2>&1
+        # stop + disable + mask: que no vuelva a ocupar el 53 al reiniciar
+        systemctl stop systemd-resolved >/dev/null 2>&1
+        systemctl disable systemd-resolved >/dev/null 2>&1
+        systemctl mask systemd-resolved >/dev/null 2>&1
     fi
     for s in dnsmasq named bind9 unbound pdns-recursor coredns; do
         systemctl is-active --quiet "$s" 2>/dev/null && systemctl disable --now "$s" >/dev/null 2>&1
@@ -108,11 +111,26 @@ liberar_53() {
         printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /etc/resolv.conf
     fi
     sleep 1
-    if [ -n "$(ss -H -uln 'sport = :53' 2>/dev/null)" ]; then
-        ss -ulnp 'sport = :53' 2>/dev/null | sed 's/^/   /'
-        fallo "Todavía hay algo en el puerto 53. Revisalo a mano."; return 1
+    if ! forzar_53; then
+        fallo "El puerto 53 sigue ocupado. Instalación cancelada."; return 1
     fi
     msg "${V}Puerto 53 liberado.${F}"
+}
+
+# Si despues de apagar los DNS conocidos sigue algo en el 53, ofrece cerrarlo (con permiso)
+forzar_53() {
+    [ -z "$(ss -H -uln 'sport = :53' 2>/dev/null)" ] && return 0
+    msg "${A}Todavía hay algo usando el puerto 53:${F}"
+    ss -ulnp 'sport = :53' 2>/dev/null | sed 's/^/   /'
+    read -r -p "¿Cerrar a la fuerza esos procesos? (si es un DNS que usás para otra cosa, respondé n) [s/n]: " r || return 1
+    [[ "$r" =~ ^[sS] ]] || return 1
+    command -v fuser >/dev/null 2>&1 && fuser -k 53/udp >/dev/null 2>&1
+    local p
+    for p in $(ss -H -ulnp 'sport = :53' 2>/dev/null | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u); do
+        kill "$p" 2>/dev/null; sleep 1; kill -9 "$p" 2>/dev/null
+    done
+    sleep 1
+    [ -z "$(ss -H -uln 'sport = :53' 2>/dev/null)" ]
 }
 
 descargar() {
@@ -175,6 +193,17 @@ instalar() {
         descargar "$REPO_RAW/install.sh" "$DIR/install.sh" "$SHA_INST" || return
     fi
     echo "$a" > "$DIR/host_domain"; chmod 644 "$DIR/host_domain"
+    if [ -f "$ENV_FILE" ]; then
+        # Quedó la configuración de una instalación anterior: se reusan las claves
+        # y se actualizan NS y puerto SSH ahí mismo (el instalador no pregunta si existe).
+        sed -i -E "s|^SLOWDNS_DOMAIN=.*|SLOWDNS_DOMAIN=\"$ns\"|" "$ENV_FILE"
+        sed -i -E "s|^SLOWDNS_UPSTREAM_ADDR=.*|SLOWDNS_UPSTREAM_ADDR=\"127.0.0.1:$sshp\"|" "$ENV_FILE"
+        msg "${A}Reuso las claves de la instalación anterior (la Pubkey no cambia). NS=$ns SSH=$sshp${F}"
+    fi
+    if [ -f "$UNIT" ] && [ ! -f "$ENV_FILE" ]; then
+        # Servicio sin su configuración: limpiar para instalar de cero
+        systemctl disable --now "$SVC" >/dev/null 2>&1; rm -f "$UNIT"; systemctl daemon-reload
+    fi
 
     msg "${C}Instalando y levantando el servicio...${F}"
     # install.sh pregunta: IP de escucha / puerto UDP / dominio NS / destino SSH

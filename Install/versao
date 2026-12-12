@@ -1,5 +1,6 @@
-VERSAO: 64
+VERSAO: 65
 
+SlowDNS 08 y 09: libera mejor el puerto 53 (resolved enmascarado, cierre forzado con permiso), reinstalar con otro NS conserva la Pubkey, prueba de delegacion NS corregida
 Quitada la opcion SLOWDNS EPRO; SLOWDNS HC pasa a la opcion 09, V2RAY a la 10
 SLOWDNS HC: servidor nuevo (14 tipos de registro) + opcion para actualizarlo sin perder la Pubkey
 Nuevo: SLOWDNS LCS propio (Menu Conexiones - 08): dnstt 2026 + modo rapido, todas las apps
