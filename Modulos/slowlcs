@@ -19,8 +19,8 @@ SVC=slowdns-lcs
 UNIT=/etc/systemd/system/slowdns-lcs.service
 REPO_RAW="https://raw.githubusercontent.com/bboyapi/SSHPLUS/main/SlowdnsLCS"
 # Si cambias los binarios del repo, actualiza estos sha256:
-SHA_amd64="2cea29c2a8df151e02a2578e33bf2436555d290af72b5af405c95c6361283819"
-SHA_arm64="11a9dd794d56b32fedb85cfa72d8adda3137ec02d899474098f7a5f5c776c07b"
+SHA_amd64="df6c79f7902cab0fdf5952141347e14780f2e4e2577ae01007240d8c957dc42e"
+SHA_arm64="d609aff7d250255f1600aa3929d91a3752654c1313347a989d036d3872c69f0a"
 
 V='\033[1;32m'; A='\033[1;33m'; R='\033[1;31m'; C='\033[1;36m'; B='\033[1;37m'; F='\033[0m'
 DOM_RE='^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}$'
@@ -30,6 +30,10 @@ fallo(){ echo -e "\n${R}❌ $*${F}"; return 1; }
 pausa(){ echo ""; read -r -p "Enter para continuar..." _ || exit 0; }
 instalado(){ [ -f "$UNIT" ] && [ -f "$ENV_FILE" ]; }
 env_get() { grep -E "^$1=" "$ENV_FILE" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"'; }
+# LCS_NS puede tener varios dominios separados por coma: el primero es el principal
+ns_principal() { env_get LCS_NS | cut -d, -f1; }
+ns_extras()    { env_get LCS_NS | cut -s -d, -f2-; }
+ns_todos()     { env_get LCS_NS | tr ',' ' '; }
 
 ip_publica() {
     local ip
@@ -51,7 +55,7 @@ arch_bin() {
 mostrar_datos() {
     instalado || { fallo "SLOWDNS LCS no está instalado."; return; }
     local ns a ups pub ip modo fast mtu
-    ns=$(env_get LCS_NS); a=$(env_get LCS_A); ups=$(env_get LCS_UPSTREAM)
+    ns=$(ns_principal); a=$(env_get LCS_A); ups=$(env_get LCS_UPSTREAM)
     modo=$(env_get LCS_MODE); fast=$(env_get LCS_FAST); mtu=$(env_get LCS_MTU)
     pub=$(cat "$DIR/server.pub" 2>/dev/null)
     ip=$(ip_publica)
@@ -60,6 +64,7 @@ mostrar_datos() {
     msg "──────────────────────────────"
     systemctl is-active --quiet "$SVC" && msg "Estado:            ${V}ACTIVO${F}" || msg "Estado:            ${R}DETENIDO${F}"
     msg "🌐 Nameserver (NS): ${V}$ns${F}"
+    [ -n "$(ns_extras)" ] && msg "➕ NS extra que también acepta: ${V}$(ns_extras | sed 's/,/, /g')${F}"
     msg "🔑 Pubkey:          ${V}$pub${F}"
     msg "🖥️  Dominio A / IP:  ${V}${a}${F}  (IP: $ip)"
     msg "🔌 Puerto:          53 UDP $( [ "$modo" = nat ] && echo '(redirigido al 5300)' || echo '(directo)')"
@@ -70,6 +75,7 @@ mostrar_datos() {
     msg "   • Nameserver / NS:  $ns"
     msg "   • Public key:       $pub"
     msg "   • DNS (resolver):   8.8.8.8 o 1.1.1.1 (o el DNS de la operadora)"
+    msg "   • HTTP Custom: Tipo ${A}TXT${F} (en Automático usa su protocolo propio y no conecta)"
     msg "   • Usuario/contraseña: los del usuario SSH"
     msg ""
     msg "📌 En tu DNS (Cloudflare en nube GRIS / solo DNS):"
@@ -81,8 +87,8 @@ mostrar_json() {
     if ! instalado; then echo '{"instalado":false}'; return; fi
     local act=false
     systemctl is-active --quiet "$SVC" && act=true
-    printf '{"instalado":true,"activo":%s,"ns":"%s","pubkey":"%s","dominio_a":"%s","ip":"%s","puerto":53,"modo":"%s","upstream":"%s","rapido":%s,"mtu":%s}\n' \
-        "$act" "$(env_get LCS_NS)" "$(cat "$DIR/server.pub" 2>/dev/null)" "$(env_get LCS_A)" "$(ip_publica)" \
+    printf '{"instalado":true,"activo":%s,"ns":"%s","ns_extra":"'"$(ns_extras)"'","pubkey":"%s","dominio_a":"%s","ip":"%s","puerto":53,"modo":"%s","upstream":"%s","rapido":%s,"mtu":%s}\n' \
+        "$act" "$(ns_principal)" "$(cat "$DIR/server.pub" 2>/dev/null)" "$(env_get LCS_A)" "$(ip_publica)" \
         "$(env_get LCS_MODE)" "$(env_get LCS_UPSTREAM)" "$(env_get LCS_FAST)" "$(env_get LCS_MTU)"
 }
 
@@ -381,11 +387,55 @@ cambiar_a() {
 }
 
 cambiar_ns() {
-    msg "Dominio NS actual: $(env_get LCS_NS)"
-    read -r -p "Nuevo dominio NS (Enter = no cambiar): " n || return
+    msg "Dominio NS principal actual: $(ns_principal)"
+    read -r -p "Nuevo dominio NS principal (Enter = no cambiar): " n || return
     [ -n "$n" ] || { msg "Sin cambios."; return; }
     [[ "$n" =~ $DOM_RE ]] || { msg "${A}Dominio inválido.${F}"; return; }
-    cambiar_env LCS_NS "$n"
+    local ex; ex=$(ns_extras)
+    cambiar_env LCS_NS "$n${ex:+,$ex}"
+}
+
+cambiar_ns_extra() {
+    msg "El servidor puede aceptar otros NS además del principal ($(ns_principal))."
+    msg "Sirve para que sigan conectando apps que ya tienen cargado otro NS."
+    msg "Cada NS extra tiene que estar delegado a este VPS en su DNS (registro NS)."
+    msg "NS extra actuales: $(ns_extras | sed 's/,/, /g')"
+    msg "${A}Escribí la lista completa separada por comas (ej: ns1.otro.com,ns.viejo.net), o - para quitarlos todos.${F}"
+    read -r -p "NS extra (Enter = no cambiar): " n || return
+    [ -n "$n" ] || { msg "Sin cambios."; return; }
+    local lista="" d
+    if [ "$n" != "-" ]; then
+        for d in $(echo "$n" | tr ', ' '  '); do
+            [[ "$d" =~ $DOM_RE ]] || { msg "${A}Dominio inválido: $d${F}"; return; }
+            [ "$d" = "$(ns_principal)" ] && continue
+            [[ ",$lista," == *",$d,"* ]] || lista="${lista:+$lista,}$d"
+        done
+    fi
+    cambiar_env LCS_NS "$(ns_principal)${lista:+,$lista}"
+}
+
+# Cambia el binario por el del repo (mantiene NS, claves y configuracion)
+actualizar_bin() {
+    local arch sha tmp; arch=$(arch_bin)
+    sha="SHA_$arch"; sha="${!sha}"
+    if echo "$sha  $DIR/dnstt-lcs" | sha256sum -c --status 2>/dev/null; then
+        msg "${V}Ya tenés la última versión del servidor.${F}"; return
+    fi
+    msg "${C}Descargando la versión nueva ($arch) desde tu repositorio...${F}"
+    tmp=$(mktemp "$DIR/.dl.XXXXXX")
+    if ! curl -fsSL --max-time 120 "$REPO_RAW/dnstt-lcs-$arch" -o "$tmp" 2>/dev/null && ! wget -qO "$tmp" "$REPO_RAW/dnstt-lcs-$arch" 2>/dev/null; then
+        rm -f "$tmp"; fallo "No pude descargar el binario."; return
+    fi
+    echo "$sha  $tmp" | sha256sum -c --status 2>/dev/null || { rm -f "$tmp"; fallo "El binario descargado no coincide con el sha256 esperado. ¿Subiste la carpeta SlowdnsLCS nueva a GitHub?"; return; }
+    cp -p "$DIR/dnstt-lcs" "$DIR/dnstt-lcs.anterior"
+    install -m 0755 "$tmp" "$DIR/dnstt-lcs"; rm -f "$tmp"
+    systemctl restart "$SVC"; sleep 2
+    if systemctl is-active --quiet "$SVC"; then
+        rm -f "$DIR/dnstt-lcs.anterior"; msg "${V}✅ Actualizado. Se mantienen el NS, la Pubkey y la configuración.${F}"
+    else
+        msg "${R}❌ La versión nueva no arrancó. Volviendo a la anterior...${F}"
+        mv -f "$DIR/dnstt-lcs.anterior" "$DIR/dnstt-lcs"; systemctl restart "$SVC"
+    fi
 }
 
 cambiar_ssh() {
@@ -436,20 +486,21 @@ probar() {
     local sshp; sshp=$(env_get LCS_UPSTREAM | awk -F: '{print $NF}')
     ss -tln 2>/dev/null | awk 'NR>1{print $4}' | grep -qE "[:.]${sshp}$" && msg "${V}✔ SSH escuchando en $sshp${F}" || { msg "${R}✘ No hay SSH en el puerto $sshp${F}"; ok=0; }
     if command -v dig >/dev/null 2>&1; then
-        dig +tries=1 +time=3 @127.0.0.1 -p "$port" "prueba.$(env_get LCS_NS)" TXT 2>/dev/null | grep -q 'status:' \
+        dig +tries=1 +time=3 @127.0.0.1 -p "$port" "prueba.$(ns_principal)" TXT 2>/dev/null | grep -q 'status:' \
             && msg "${V}✔ Responde consultas DNS de su dominio${F}" || { msg "${R}✘ No responde consultas DNS${F}"; ok=0; }
     fi
-    local ns; ns=$(env_get LCS_NS)
     if command -v dig >/dev/null 2>&1; then
-        local d a ipv
-        d=$(delegacion "$ns")
-        if [ -n "$d" ]; then
-            a=$(dig +short A "$d" @1.1.1.1 2>/dev/null | tail -1); ipv=$(ip_publica)
-            if [ "$a" = "$ipv" ]; then msg "${V}✔ $ns está delegado a $d → $a (este VPS)${F}"
-            else msg "${R}✘ $ns está delegado a $d → ${a:-sin IP}, pero este VPS es $ipv${F}"; ok=0; fi
-        else
-            msg "${R}✘ No encuentro el registro NS de $ns en la zona del dominio (crealo: Tipo NS, nombre ${ns%%.*}, valor $(env_get LCS_A))${F}"; ok=0
-        fi
+        local ns d a ipv; ipv=$(ip_publica)
+        for ns in $(ns_todos); do
+            d=$(delegacion "$ns")
+            if [ -n "$d" ]; then
+                a=$(dig +short A "$d" @1.1.1.1 2>/dev/null | tail -1)
+                if [ "$a" = "$ipv" ]; then msg "${V}✔ $ns está delegado a $d → $a (este VPS)${F}"
+                else msg "${R}✘ $ns está delegado a $d → ${a:-sin IP}, pero este VPS es $ipv${F}"; ok=0; fi
+            else
+                msg "${R}✘ No encuentro el registro NS de $ns en la zona de su dominio (crealo: Tipo NS, nombre ${ns%%.*}, valor $(env_get LCS_A))${F}"; ok=0
+            fi
+        done
     fi
     [ "$ok" = 1 ] && msg "\n${V}Todo bien del lado del servidor.${F}" || msg "\n${A}Revisá lo marcado con ✘ (log: journalctl -u $SVC -n 50).${F}"
 }
@@ -475,16 +526,17 @@ editar_menu() {
         clear
         echo -e "\E[44;1;37m            EDITAR SLOWDNS LCS                ${F}\n"
         opt 01 "DOMINIO A        ($(env_get LCS_A))"
-        opt 02 "DOMINIO NS       ($(env_get LCS_NS))"
+        opt 02 "DOMINIO NS       ($(ns_principal))"
         opt 03 "PUERTO SSH       ($(env_get LCS_UPSTREAM))"
         opt 04 "MODO RAPIDO      ($(env_get LCS_FAST))"
         opt 05 "MTU              ($(env_get LCS_MTU))"
+        opt 06 "NS EXTRA         ($(ns_extras | sed 's/,/, /g'))"
         opt 00 "VOLVER"
         echo ""
         read -r -p "QUE DESEA HACER ?? " op || return
         case "$op" in
             1|01) cambiar_a ;; 2|02) cambiar_ns ;; 3|03) cambiar_ssh ;;
-            4|04) cambiar_rapido ;; 5|05) cambiar_mtu ;;
+            4|04) cambiar_rapido ;; 5|05) cambiar_mtu ;; 6|06) cambiar_ns_extra ;;
             0|00) return ;; *) msg "Opción inválida." ;;
         esac
         pausa
@@ -497,13 +549,14 @@ menu() {
         echo -e "\E[44;1;37m            SLOWDNS LCS (TODAS LAS APPS)      ${F}\n"
         if instalado; then
             systemctl is-active --quiet "$SVC" && msg "Estado: ${V}ACTIVO${F}" || msg "Estado: ${R}DETENIDO${F}"
-            msg "NS: $(env_get LCS_NS)\n"
+            msg "NS: $(ns_principal)$( [ -n "$(ns_extras)" ] && echo " (+ $(ns_extras | sed 's/,/, /g'))")\n"
             opt 01 "VER DATOS DE CONEXION"
-            opt 02 "EDITAR (DOMINIOS / PUERTO SSH / MODO RAPIDO / MTU)"
+            opt 02 "EDITAR (DOMINIOS / NS EXTRA / PUERTO SSH / MODO RAPIDO / MTU)"
             opt 03 "PROBAR QUE TODO FUNCIONE"
             opt 04 "REINICIAR SERVICIO"
             opt 05 "VER LOG EN VIVO (Ctrl+C para salir)"
-            opt 06 "DESINSTALAR"
+            opt 06 "ACTUALIZAR SERVIDOR (mantiene NS y Pubkey)"
+            opt 07 "DESINSTALAR"
         else
             msg "${A}No está instalado.${F}\n"
             opt 01 "INSTALAR SLOWDNS LCS"
@@ -519,7 +572,8 @@ menu() {
                 4|04) systemctl restart "$SVC"; sleep 2
                       systemctl is-active --quiet "$SVC" && msg "${V}✅ Reiniciado.${F}" || msg "${R}❌ No arrancó: journalctl -u $SVC${F}" ;;
                 5|05) journalctl -u "$SVC" -n 30 -f ;;
-                6|06) desinstalar ;;
+                6|06) actualizar_bin ;;
+                7|07) desinstalar ;;
                 0|00) return ;;
                 *) msg "Opción inválida." ;;
             esac

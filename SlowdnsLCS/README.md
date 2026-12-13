@@ -24,12 +24,17 @@ viejo ~1.2 Mbit/s · dnstt oficial ~2.1 Mbit/s · **LCS ~3.2 Mbit/s**.
 ## Archivos
 
 - `dnstt-lcs-amd64`, `dnstt-lcs-arm64`: binarios del servidor.
-- `lcs.patch`: los cambios sobre dnstt oficial (36 líneas).
+- `lcs.patch`: los cambios sobre dnstt oficial.
 - `COPYING-dnstt`: licencia de dnstt (CC0).
 
 Opciones nuevas del binario (además de las de dnstt):
 - `-fast=true|false`: modo rápido de KCP (por defecto true).
 - `-sockbuf N`: buffer del socket UDP en bytes (por defecto 8 MB).
+- Varios NS a la vez: el dominio puede ser una lista separada por comas
+  (`ns1.lcsvps.online,ns1.otro.com`). Todos usan la misma Pubkey.
+
+HTTP Custom: usar **Tipo TXT**. En "Automático" usa los tipos propios del HC
+(ST, FT, RX...) que solo entiende el servidor HC-only.
 
 ## Recompilar (si querés generar los binarios vos mismo)
 
